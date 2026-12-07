@@ -18,8 +18,13 @@ fun isPermanentError(msg: String): Boolean {
     return PERMANENT_ERRORS.any { low.contains(it) }
 }
 
+/** Up to 1080p: H.264 MP4 (plays everywhere). 1440p / 2160p only exist as VP9 / AV1 on YouTube, so above
+ *  1080p prefer VP9 (much better supported than AV1), then anything up to that height. */
 fun formatSelector(h: Int) =
-    "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best"
+    if (h > 1080)
+        "bestvideo[height<=$h][vcodec~='^vp0?9']+bestaudio/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best"
+    else
+        "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best"
 
 /** One YouTube video (or one song as audio) through yt-dlp. Blocking - run on a worker thread. */
 class YtEngine(
@@ -100,10 +105,38 @@ class YtEngine(
         }
     }
 
-    private fun downloadVideo(): List<File> {
+    /** mp3_128 / mp3_192 / mp3_256 / mp3_320 -> MP3 at that bitrate; m4a -> M4A. */
+    private fun addAudioFormat(r: YoutubeDLRequest, fmt: String) {
+        if (fmt == "m4a") {
+            r.addOption("--audio-format", "m4a")
+        } else {
+            r.addOption("--audio-format", "mp3")
+            r.addOption("--audio-quality", "${fmt.removePrefix("mp3_").toIntOrNull() ?: 192}K")
+        }
+    }
+
+    /** A YouTube link downloaded as sound only. */
+    private fun downloadYoutubeAudio(): List<File> {
         val prefix = item.opts["prefix"] ?: ""
         val r = baseRequest(item.url)
-        r.addOption("-f", formatSelector(cfg.ytResolution))
+        r.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
+        r.addOption("-x")
+        addAudioFormat(r, item.opts["audio_format"] ?: "mp3_192")
+        r.addOption("--embed-metadata")
+        if (cfg.saveDescription) r.addOption("--write-description")
+        r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath)
+        cb.onStarted(item.filename, 0)
+        cb.onNote("")
+        YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
+        checkStop()
+        return collect()
+    }
+
+    private fun downloadVideo(): List<File> {
+        if (item.opts["media"] == "audio") return downloadYoutubeAudio()
+        val prefix = item.opts["prefix"] ?: ""
+        val r = baseRequest(item.url)
+        r.addOption("-f", formatSelector(item.opts["resolution"]?.toIntOrNull() ?: cfg.ytResolution))
         r.addOption("--merge-output-format", "mp4")
         // Opus-in-MP4 is silent in many players -> convert to AAC
         r.addOption("--postprocessor-args", "Merger:-c:v copy -c:a aac -b:a 192k")
@@ -130,12 +163,7 @@ class YtEngine(
         val r = baseRequest(source)
         r.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
         r.addOption("-x")
-        if (fmt == "m4a") {
-            r.addOption("--audio-format", "m4a")
-        } else {
-            r.addOption("--audio-format", "mp3")
-            r.addOption("--audio-quality", if (fmt == "mp3_320") "320K" else "192K")
-        }
+        addAudioFormat(r, fmt)
         r.addOption("--embed-metadata")
         // tags come from the song list, not from the YouTube title (literal text -> regex group)
         fun tag(value: String, field: String) {

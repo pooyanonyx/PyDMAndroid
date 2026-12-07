@@ -127,6 +127,8 @@ class Prefs(ctx: Context) {
     var headers: String get() = sp.getString("headers", "") ?: ""; set(v) = sp.edit().putString("headers", v).apply()
     var proxy: String get() = sp.getString("proxy", "") ?: ""; set(v) = sp.edit().putString("proxy", v).apply()
     var ytResolution: String get() = sp.getString("ytResolution", "720") ?: "720"; set(v) = sp.edit().putString("ytResolution", v).apply()
+    var ytFormat: String get() = sp.getString("ytFormat", "video") ?: "video"; set(v) = sp.edit().putString("ytFormat", v).apply()
+    var ytAudioFormat: String get() = sp.getString("ytAudioFormat", "mp3_192") ?: "mp3_192"; set(v) = sp.edit().putString("ytAudioFormat", v).apply()
     var ytDescription: Boolean get() = sp.getBoolean("ytDescription", true); set(v) = sp.edit().putBoolean("ytDescription", v).apply()
     var ytRetryForever: Boolean get() = sp.getBoolean("ytRetryForever", false); set(v) = sp.edit().putBoolean("ytRetryForever", v).apply()
     var startNow: Boolean get() = sp.getBoolean("startNow", true); set(v) = sp.edit().putBoolean("startNow", v).apply()

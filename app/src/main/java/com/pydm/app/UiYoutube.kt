@@ -26,6 +26,8 @@ fun YoutubeScreen(goQueue: () -> Unit) {
     var links by remember { mutableStateOf("") }
     var lists by remember { mutableStateOf("") }
     var res by remember { mutableStateOf(prefs.ytResolution) }
+    var fmt by remember { mutableStateOf(prefs.ytFormat) }
+    var aq by remember { mutableStateOf(prefs.ytAudioFormat) }
     var desc by remember { mutableStateOf(prefs.ytDescription) }
     var startNow by remember { mutableStateOf(prefs.startNow) }
     var entries by remember { mutableStateOf<List<YtEntry>>(emptyList()) }
@@ -51,8 +53,19 @@ fun YoutubeScreen(goQueue: () -> Unit) {
             else -> { Hint("One playlist link per line."); Field(lists, { lists = it }, "Playlists", singleLine = false, minLines = 4) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Drop("Max quality:", listOf("360", "480", "720", "1080").map { it to "${it}p" }, res) { res = it; prefs.ytResolution = it }
+            Drop("Format:", listOf("video" to "MP4 (video)", "audio" to "Audio only"), fmt) { fmt = it; prefs.ytFormat = it }
+            if (fmt == "video") {
+                Drop("Max quality:", listOf("144", "240", "360", "480", "720", "1080", "1440", "2160").map {
+                    it to when (it) { "1440" -> "1440p (2K)"; "2160" -> "2160p (4K)"; else -> "${it}p" }
+                }, res) { res = it; prefs.ytResolution = it }
+            } else {
+                Drop("Quality:", listOf("mp3_128" to "MP3 128 kbps", "mp3_192" to "MP3 192 kbps", "mp3_256" to "MP3 256 kbps",
+                    "mp3_320" to "MP3 320 kbps", "m4a" to "M4A (original)"), aq) { aq = it; prefs.ytAudioFormat = it }
+            }
         }
+        if (fmt == "video" && (res.toIntOrNull() ?: 0) > 1080)
+            Hint("2K / 4K: files are large and need free space of about 2–3 times the video size while downloading and merging. YouTube offers these resolutions only as VP9, so the video must be played in a player that supports it (VLC, MX Player, most current phones). If a video has no 2K/4K version, the best lower quality is downloaded.")
+        if (fmt == "audio") Hint("Only the sound is downloaded. YouTube's own audio is roughly 128–160 kbps, so MP3 320 mainly makes bigger files; M4A usually keeps the original stream without re-encoding.")
         CheckRow("Save the video description as a .txt file", desc) { desc = it; prefs.ytDescription = it }
         CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
         SchedulePicker(sched)

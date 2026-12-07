@@ -112,12 +112,15 @@ object Manager {
         val new = entries.map { e ->
             val width = maxOf(2, e.plen.toString().length)
             val prefix = if (e.playlist != null) e.index.toString().padStart(width, '0') + " - " else ""
-            val name = if (e.title.isNotEmpty()) prefix + sanitizeFilename(e.title) + ".mp4"
+            val audio = p.ytFormat == "audio"
+            val ext = if (!audio) "mp4" else if (p.ytAudioFormat == "m4a") "m4a" else "mp3"
+            val name = if (e.title.isNotEmpty()) prefix + sanitizeFilename(e.title) + "." + ext
             else "YouTube ${youtubeVideoId(e.url)}".trim()
             val folder = listOf(subDir, e.playlist?.let { sanitizeFilename(it, "playlist") } ?: "").filter { it.isNotEmpty() }.joinToString("/")
             Item(kind = "youtube", url = e.url, subDir = folder, filename = name, autoName = false,
                 status = initialStatus(start, scheduled), scheduled = if (scheduled > System.currentTimeMillis()) scheduled else 0,
-                opts = mapOf("prefix" to prefix, "resolution" to p.ytResolution))
+                opts = mapOf("prefix" to prefix, "resolution" to p.ytResolution,
+                    "media" to (if (audio) "audio" else "video"), "audio_format" to p.ytAudioFormat))
         }
         return insert(new)
     }
@@ -229,7 +232,8 @@ object Manager {
                     if (size > 0) update(it.id) { x -> if (x.status == Status.DOWNLOADING) x else x.copy(total = size) }
                 } else if (it.kind == "music") {
                     val d = (it.opts["duration"]?.toIntOrNull() ?: 0).let { v -> if (v == 0) 240 else v }
-                    val rate = when (it.opts["audio_format"]) { "mp3_320" -> 40000; "m4a" -> 16500; else -> 24000 }
+                    val fm = it.opts["audio_format"] ?: "mp3_192"
+                    val rate = if (fm == "m4a") 16500 else (fm.removePrefix("mp3_").toIntOrNull() ?: 192) * 125
                     update(it.id) { x -> x.copy(total = (d * rate * 1.03).toLong(), opts = x.opts + ("size_est" to "1")) }
                 }
                 done++
@@ -488,7 +492,8 @@ object Manager {
                 prefs.musicSkipExisting = old
             }
             "youtube" -> insert(listOf(Item(kind = "youtube", url = rec.url, subDir = sub, filename = rec.name, autoName = false,
-                opts = mapOf("prefix" to (rec.opts["prefix"] ?: ""), "resolution" to (rec.opts["resolution"] ?: "720")))))
+                opts = mapOf("prefix" to (rec.opts["prefix"] ?: ""), "resolution" to (rec.opts["resolution"] ?: "720"),
+                    "media" to (rec.opts["media"] ?: "video"), "audio_format" to (rec.opts["audio_format"] ?: "mp3_192")))))
             else -> insert(listOf(Item(kind = "http", url = rec.url, subDir = sub, filename = rec.name, autoName = true)))
         }
     }

@@ -152,7 +152,7 @@ fun MusicScreen(goQueue: () -> Unit) {
                 Btn("Download selected", { queue(visible.filter { sig(it) in selected }) }, enabled = selected.isNotEmpty())
                 Btn("Download all shown", { queue(visible) })
             }
-            Drop("Format:", listOf("mp3_192" to "MP3 192", "mp3_320" to "MP3 320", "m4a" to "M4A original"), format) { format = it; prefs.musicFormat = it }
+            Drop("Format:", listOf("mp3_128" to "MP3 128", "mp3_192" to "MP3 192", "mp3_256" to "MP3 256", "mp3_320" to "MP3 320", "m4a" to "M4A original"), format) { format = it; prefs.musicFormat = it }
             CheckRow("Separate folder per artist", artistFolder) { artistFolder = it }
             CheckRow("Number files by popularity (01, 02…)", numbered) { numbered = it }
             CheckRow("Skip songs already downloaded / in the queue", skipExisting) { skipExisting = it }
