@@ -1,0 +1,101 @@
+package com.pydm.app
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+class MainActivity : ComponentActivity() {
+    private val shared = mutableStateOf("")
+
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Manager.init(applicationContext)
+        askPermissions()
+        handleIntent(intent)
+        setContent {
+            MaterialTheme(colorScheme = AppColors) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Root(shared.value)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND && i.type == "text/plain") {
+            i.getStringExtra(Intent.EXTRA_TEXT)?.let { shared.value = it }
+        }
+    }
+
+    private fun askPermissions() {
+        val need = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT <= 28) need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (need.isNotEmpty()) permLauncher.launch(need.toTypedArray())
+    }
+
+    override fun onStop() {
+        Manager.shutdownSave()
+        super.onStop()
+    }
+}
+
+@Composable
+private fun Root(sharedText: String) {
+    var tab by remember { mutableIntStateOf(0) }
+    var settings by remember { mutableStateOf(false) }
+    val items by Manager.items.collectAsState()
+    val activeCount = items.count { it.status !in listOf(Status.COMPLETED, Status.CANCELLED, Status.FAILED) }
+    LaunchedEffect(sharedText) { if (sharedText.isNotEmpty()) { tab = 0; settings = false } }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                val labels = listOf("⬇" to "افزودن", "▶" to "یوتیوب", "♪" to "موزیک",
+                    "☰" to if (activeCount > 0) "صف ($activeCount)" else "صف", "⏱" to "تاریخچه")
+                labels.forEachIndexed { i, (icon, label) ->
+                    NavigationBarItem(
+                        selected = tab == i && !settings, onClick = { tab = i; settings = false },
+                        icon = { Text(icon, style = MaterialTheme.typography.titleMedium) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("PyDownloadManager", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                TextButton(onClick = { settings = !settings }) { Text(if (settings) "✕ بستن" else "⚙ تنظیمات") }
+            }
+            Box(Modifier.weight(1f)) {
+                if (settings) SettingsScreen()
+                else when (tab) {
+                    0 -> AddScreen(sharedText) { tab = 3 }
+                    1 -> YoutubeScreen { tab = 3 }
+                    2 -> MusicScreen { tab = 3 }
+                    3 -> QueueScreen()
+                    else -> HistoryScreen()
+                }
+            }
+        }
+    }
+}
