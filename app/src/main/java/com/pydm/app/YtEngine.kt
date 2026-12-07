@@ -63,6 +63,7 @@ class YtEngine(
                 val text = (e.message ?: e.toString()).trim()
                 // yt-dlp error text: keep the line that says "ERROR:" if there is one
                 message = (text.lines().lastOrNull { it.contains("ERROR", true) } ?: text.lines().firstOrNull() ?: "error").take(200)
+                Manager.log("yt-dlp error (${item.filename}): ${text.take(800)}")
             }
             if (isPermanentError(message)) return EngineResult("failed", message)
             attempt++
@@ -106,30 +107,87 @@ class YtEngine(
     }
 
     /** mp3_128 / mp3_192 / mp3_256 / mp3_320 -> MP3 at that bitrate; m4a -> M4A. */
-    private fun addAudioFormat(r: YoutubeDLRequest, fmt: String) {
+    private fun addAudioFormat(r: YoutubeDLRequest, fmt: String, withQuality: Boolean = true) {
         if (fmt == "m4a") {
             r.addOption("--audio-format", "m4a")
         } else {
             r.addOption("--audio-format", "mp3")
-            r.addOption("--audio-quality", "${fmt.removePrefix("mp3_").toIntOrNull() ?: 192}K")
+            if (withQuality) r.addOption("--audio-quality", "${fmt.removePrefix("mp3_").toIntOrNull() ?: 192}K")
         }
+    }
+
+    /** yt-dlp treats a plain word in "FROM:TO" as the NAME OF A FIELD (so "Eminem" would be looked up as a
+     *  field and the tag became "NA"). A trailing space makes it a literal text; the regex trims it again. */
+    private fun addTag(r: YoutubeDLRequest, value: String, field: String) {
+        val v = value.replace(":", " ").replace("%", "").replace(Regex("[\\r\\n]+"), " ").trim()
+        if (v.isNotEmpty()) r.addOption("--parse-metadata", "$v :(?P<$field>.+?)\\s*$")
+    }
+
+    private fun looksLikeNetworkError(msg: String): Boolean {
+        val low = msg.lowercase()
+        return listOf("timed out", "timeout", "unable to download", "connection", "temporary failure", "name resolution",
+            "network is unreachable", "http error 5", "http error 429", "ssl", "proxy").any { low.contains(it) }
+    }
+
+    /** A failed conversion / tagging step is worth another try with simpler settings; network and
+     *  "video is gone" errors are not (the normal retry logic handles those). */
+    private fun shouldFallback(msg: String): Boolean {
+        if (looksLikeNetworkError(msg)) return false
+        if (msg.lowercase().contains("requested format is not available")) return true
+        return !isPermanentError(msg)
+    }
+
+    /**
+     * Audio-only download, shared by "YouTube -> Audio only" and "Music". Three attempts, so a missing
+     * encoder / tagging problem never leaves the user with nothing:
+     *  1. full: best m4a stream -> convert to the chosen format + tags
+     *  2. simple: any audio stream -> convert (no tags, no bitrate flag)
+     *  3. raw: keep the audio stream exactly as YouTube delivers it (no ffmpeg at all)
+     */
+    private fun downloadAudio(source: String, outTemplate: String, fmt: String, tags: List<Pair<String, String>>, description: Boolean): List<File> {
+        val preferExt = if (fmt == "m4a") "m4a" else "mp3"
+        var last: Throwable? = null
+        for (level in 0..2) {
+            checkStop()
+            val r = baseRequest(source)
+            r.addOption("-f", when (level) { 0 -> "bestaudio[ext=m4a]/bestaudio/best"; 1 -> "ba/b"; else -> "ba[ext=m4a]/ba/b" })
+            if (level <= 1) {
+                r.addOption("-x")
+                addAudioFormat(r, fmt, withQuality = level == 0)
+            }
+            if (level == 0) {
+                r.addOption("--embed-metadata")
+                tags.forEach { (field, value) -> addTag(r, value, field) }
+            }
+            if (description) r.addOption("--write-description")
+            r.addOption("-o", outTemplate)
+            cb.onNote(if (level == 0) "" else "Retrying with simpler settings…")
+            try {
+                YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
+                checkStop()
+                return collect(preferExt)
+            } catch (s: StopDownload) {
+                throw s
+            } catch (e: Throwable) {
+                if (stopReason.isNotEmpty()) throw StopDownload(stopReason)
+                val msg = (e.message ?: e.toString()).trim()
+                Manager.log("Audio attempt ${level + 1}/3 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
+                if (level == 2 || !shouldFallback(msg)) throw e
+                last = e
+            }
+        }
+        throw last ?: RuntimeException("audio download failed")
     }
 
     /** A YouTube link downloaded as sound only. */
     private fun downloadYoutubeAudio(): List<File> {
         val prefix = item.opts["prefix"] ?: ""
-        val r = baseRequest(item.url)
-        r.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
-        r.addOption("-x")
-        addAudioFormat(r, item.opts["audio_format"] ?: "mp3_192")
-        r.addOption("--embed-metadata")
-        if (cfg.saveDescription) r.addOption("--write-description")
-        r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath)
         cb.onStarted(item.filename, 0)
         cb.onNote("")
-        YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
-        checkStop()
-        return collect()
+        return downloadAudio(
+            item.url, File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath,
+            item.opts["audio_format"] ?: "mp3_192", emptyList(), cfg.saveDescription
+        )
     }
 
     private fun downloadVideo(): List<File> {
@@ -151,30 +209,15 @@ class YtEngine(
 
     private fun downloadMusic(): List<File> {
         val fmt = item.opts["audio_format"] ?: "mp3_192"
-        val artist = item.opts["artist"] ?: ""
-        val title = item.opts["title"] ?: ""
-        val album = item.opts["album"] ?: ""
         val base = musicBasename(item.opts)
         cb.onStarted(item.filename, 0)
         cb.onNote(if (item.url.startsWith("http")) "" else "Searching…")
         val source = if (item.url.startsWith("http")) item.url else pickMusicSource()
         checkStop()
         cb.onNote("")
-        val r = baseRequest(source)
-        r.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
-        r.addOption("-x")
-        addAudioFormat(r, fmt)
-        r.addOption("--embed-metadata")
-        // tags come from the song list, not from the YouTube title (literal text -> regex group)
-        fun tag(value: String, field: String) {
-            val v = value.replace(":", " ").replace("%", "").trim()
-            if (v.isNotEmpty()) r.addOption("--parse-metadata", "$v:(?P<$field>.+)")
-        }
-        tag(title, "title"); tag(artist, "artist"); tag(album, "album")
-        r.addOption("-o", File(workDir, base.replace("%", "%%") + ".%(ext)s").absolutePath)
-        YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
-        checkStop()
-        return collect()
+        // tags come from the song list, not from the YouTube title
+        val tags = listOf("title" to (item.opts["title"] ?: ""), "artist" to (item.opts["artist"] ?: ""), "album" to (item.opts["album"] ?: ""))
+        return downloadAudio(source, File(workDir, base.replace("%", "%%") + ".%(ext)s").absolutePath, fmt, tags, false)
     }
 
     /** No direct link: search YouTube and pick the entry that fits best (title, artist, length). */
@@ -196,14 +239,20 @@ class YtEngine(
         return if (u.startsWith("http")) u else "https://www.youtube.com/watch?v=${best.optString("id")}"
     }
 
-    /** Finished media files (and the description) in the work folder. */
-    private fun collect(): List<File> {
+    /** Finished media files (and the description) in the work folder; the wanted extension comes first. */
+    private fun collect(preferExt: String? = null): List<File> {
         val files = workDir.listFiles()?.filter {
-            it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") &&
-                !it.name.endsWith(".temp") && !Regex("\\.f\\d+\\.\\w+$").containsMatchIn(it.name)
+            it.isFile && it.length() > 0 &&
+                !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") &&
+                !it.name.contains(".temp.") &&                       // ffmpeg's half-written conversion
+                !Regex("\\.f\\d+\\.\\w+$").containsMatchIn(it.name)    // unmerged video / audio pieces
         } ?: emptyList()
         if (files.isEmpty()) throw RuntimeException("no output file was produced")
-        return files
+        return files.sortedWith(
+            compareBy<File> { it.name.endsWith(".description") }
+                .thenBy { if (preferExt != null && it.extension.equals(preferExt, true)) 0 else 1 }
+                .thenByDescending { it.length() }
+        )
     }
 }
 

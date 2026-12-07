@@ -114,6 +114,7 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
                 if (it.status !in listOf(Status.COMPLETED, Status.CONNECTING, Status.DOWNLOADING)) TextButton(onSchedule) { Text("🕒 Schedule") }
                 TextButton({ Manager.move(it.id, -1) }) { Text("▲") }
                 TextButton({ Manager.move(it.id, 1) }) { Text("▼") }
+                TextButton({ Manager.moveToEnd(it.id) }) { Text("⤓ To end") }
                 TextButton({ Manager.remove(listOf(it.id)) }) { Text("🗑 Delete") }
             }
             if (it.status == Status.COMPLETED) Hint("Download/${Storage.ROOT}" + if (it.subDir.isNotEmpty()) "/${it.subDir}" else "")

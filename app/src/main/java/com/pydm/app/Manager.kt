@@ -471,6 +471,15 @@ object Manager {
         persist()
     }
 
+    /** Sends an item to the very end of the queue (it will be the last one the scheduler picks). */
+    fun moveToEnd(id: String) {
+        _items.update { l ->
+            val i = l.indexOfFirst { it.id == id }
+            if (i < 0 || i == l.lastIndex) l else l.toMutableList().also { m -> m.add(m.removeAt(i)) }
+        }
+        persist()
+    }
+
     fun removeHistory(recs: Collection<HistoryRec>) {
         _history.update { l -> l.filter { it !in recs } }
         Store.saveHistory(app, _history.value)
