@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
@@ -87,15 +88,21 @@ private fun Root(sharedText: String) {
                 TextButton(onClick = { settings = !settings }) { Text(if (settings) "✕ Close" else "⚙ Settings") }
             }
             Box(Modifier.weight(1f)) {
+                // Add / YouTube / Music stay composed while hidden, so searches, lists and typed text
+                // survive switching tabs (a hidden pane is simply not measured, drawn or touched).
+                Pane(tab == 0 && !settings) { AddScreen(sharedText) { tab = 3 } }
+                Pane(tab == 1 && !settings) { YoutubeScreen { tab = 3 } }
+                Pane(tab == 2 && !settings) { MusicScreen { tab = 3 } }
                 if (settings) SettingsScreen()
-                else when (tab) {
-                    0 -> AddScreen(sharedText) { tab = 3 }
-                    1 -> YoutubeScreen { tab = 3 }
-                    2 -> MusicScreen { tab = 3 }
-                    3 -> QueueScreen()
-                    else -> HistoryScreen()
-                }
+                else if (tab == 3) QueueScreen()
+                else if (tab == 4) HistoryScreen()
             }
         }
     }
+}
+
+@Composable
+private fun Pane(visible: Boolean, content: @Composable () -> Unit) {
+    val m = if (visible) Modifier.fillMaxSize() else Modifier.layout { _, _ -> layout(0, 0) { } }
+    Box(m) { content() }
 }

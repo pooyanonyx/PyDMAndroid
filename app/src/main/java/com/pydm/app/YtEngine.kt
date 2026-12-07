@@ -120,7 +120,10 @@ class YtEngine(
      *  field and the tag became "NA"). A trailing space makes it a literal text; the regex trims it again. */
     private fun addTag(r: YoutubeDLRequest, value: String, field: String) {
         val v = value.replace(":", " ").replace("%", "").replace(Regex("[\\r\\n]+"), " ").trim()
-        if (v.isNotEmpty()) r.addOption("--parse-metadata", "$v :(?P<$field>.+?)\\s*$")
+        if (v.isEmpty()) return
+        // same form as the old working version; only a lone plain word (read as a field name) gets the space trick
+        if (Regex("[A-Za-z_]+").matches(v)) r.addOption("--parse-metadata", "$v :(?P<$field>.+?)\\s*$")
+        else r.addOption("--parse-metadata", "$v:(?P<$field>.+)")
     }
 
     private fun looksLikeNetworkError(msg: String): Boolean {
@@ -176,7 +179,7 @@ class YtEngine(
             } catch (e: Throwable) {
                 if (stopReason.isNotEmpty()) throw StopDownload(stopReason)
                 val msg = (e.message ?: e.toString()).trim()
-                Manager.log("Audio attempt ${level + 1}/4 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
+                Manager.log("[yt-dlp ${App.ytVersion.value}] Audio attempt ${level + 1}/4 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
                 if (level == 3 || !shouldFallback(msg)) throw e
                 last = e
             }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.pydm.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 5
+        versionName = "1.4"
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 

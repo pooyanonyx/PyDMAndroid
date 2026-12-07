@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -34,6 +35,9 @@ fun QueueScreen() {
     var scheduleFor by remember { mutableStateOf<String?>(null) }
     val sched = remember { ScheduleState() }
 
+    val listState = rememberLazyListState()
+    val uiScope = rememberCoroutineScope()
+
     LaunchedEffect(items.size) { Manager.refreshSizeInfo() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -43,12 +47,13 @@ fun QueueScreen() {
             Btn("Resume all", { Manager.resumeAll() })
             Btn("Pause all", { Manager.pauseAll() })
             Btn("Clear finished", { Manager.clearFinished() })
+            Btn("⤓ Go to end", { if (items.isNotEmpty()) uiScope.launch { listState.scrollToItem(items.lastIndex) } })
             Btn("Calculate size", { Manager.measure(Manager.items.value.filter { it.status !in listOf(Status.COMPLETED, Status.CANCELLED, Status.FAILED) }, gate = false, force = true) })
         }
         if (sizeInfo.isNotEmpty()) Text("Queue: $sizeInfo", style = MaterialTheme.typography.bodyMedium)
         if (items.isEmpty()) Hint("The queue is empty. Add downloads from Add, YouTube or Music.")
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f), state = listState) {
             items(items, key = { it.id }) { it -> ItemCard(it) { scheduleFor = it.id } }
         }
     }
@@ -110,7 +115,6 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
             Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor(it.status, cs), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (it.status != Status.COMPLETED) TextButton({ Manager.moveToEnd(it.id) }) { Text("⤓ To end") }
                 if (it.status in listOf(Status.PAUSED, Status.SCHEDULED)) TextButton({ Manager.resume(listOf(it.id)) }) { Text("▶ Resume") }
                 if ((busy || it.status in listOf(Status.QUEUED, Status.SCHEDULED)) && it.pending.isEmpty()) TextButton({ Manager.pause(listOf(it.id)) }) { Text("⏸ Pause") }
                 if (it.status in listOf(Status.FAILED, Status.CANCELLED)) TextButton({ Manager.retry(listOf(it.id)) }) { Text("↻ Retry") }
@@ -239,6 +243,19 @@ fun SettingsScreen() {
                     try {
                         val st = com.yausername.youtubedl_android.YoutubeDL.getInstance()
                             .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.STABLE)
+                        "Result: $st"
+                    } catch (e: Throwable) { "Failed: ${e.message}" }
+                }
+            }
+        })
+        Hint("Nightly has the newest fixes for YouTube errors such as HTTP 403.")
+        Btn("Update yt-dlp (nightly)", {
+            updMsg = "Updating…"
+            scope.launch {
+                updMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        val st = com.yausername.youtubedl_android.YoutubeDL.getInstance()
+                            .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.NIGHTLY)
                         "Result: $st"
                     } catch (e: Throwable) { "Failed: ${e.message}" }
                 }

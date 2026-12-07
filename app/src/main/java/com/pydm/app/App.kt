@@ -18,6 +18,12 @@ class App : Application() {
                 YoutubeDL.getInstance().init(this@App)
                 FFmpeg.getInstance().init(this@App)
                 ytReady.value = "ready"
+                try {
+                    val r = com.yausername.youtubedl_android.YoutubeDLRequest(emptyList<String>())
+                    r.addOption("--version")
+                    ytVersion.value = YoutubeDL.getInstance().execute(r).out.trim().lines().firstOrNull() ?: "?"
+                    Manager.log("yt-dlp version: ${ytVersion.value}")
+                } catch (e: Throwable) { Manager.log("Could not read the yt-dlp version: ${e.message}") }
             } catch (e: Throwable) {
                 ytReady.value = "error: ${e.message}"
                 Manager.log("Error preparing yt-dlp: ${e.message}")
@@ -28,5 +34,6 @@ class App : Application() {
     companion object {
         /** "loading" | "ready" | "error: …" */
         val ytReady = MutableStateFlow("loading")
+        val ytVersion = MutableStateFlow("?")
     }
 }
