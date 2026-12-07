@@ -46,14 +46,14 @@ fun MusicScreen(goQueue: () -> Unit) {
     fun sig(s: Song) = songSignature(s.artist, s.title)
 
     fun loadSongs(g: ArtistGroup) {
-        current = g; songs = emptyList(); selected.clear(); busy = "در حال خواندن آهنگ‌های ${g.name}…"
-        Manager.log("--- آهنگ‌های ${g.name} ---")
+        current = g; songs = emptyList(); selected.clear(); busy = "Loading songs for ${g.name}…"
+        Manager.log("--- Songs of ${g.name} ---")
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                try { api().fetchSongs(g, disco, useYt, Manager::log) } catch (e: Throwable) { Manager.log("خطا: ${e.message}"); emptyList() }
+                try { api().fetchSongs(g, disco, useYt, Manager::log) } catch (e: Throwable) { Manager.log("Error: ${e.message}"); emptyList() }
             }
             songs = result; busy = ""
-            info = if (result.isEmpty()) "آهنگی پیدا نشد؛ املا/پروکسی را بررسی یا هنرمند دیگری را انتخاب کنید." else "${result.size} آهنگ برای ${g.name}"
+            info = if (result.isEmpty()) "No songs found; check the spelling/proxy or pick another artist." else "${result.size} songs for ${g.name}"
             if (result.isEmpty()) showLog = true
         }
     }
@@ -71,35 +71,35 @@ fun MusicScreen(goQueue: () -> Unit) {
             Manager.MusicEntry(g.name, s.title, s.album, s.year, s.duration, s.url, rank[sig(s)] ?: 1, songs.size, listOf(g.name))
         }
         val (added, skipped) = Manager.addMusic(entries, startNow, sched.millis())
-        info = "$added آهنگ به صف اضافه شد" + if (skipped > 0) " · $skipped تکراری رد شد" else ""
+        info = "$added song(s) added to the queue" + if (skipped > 0) " · $skipped duplicate(s) skipped" else ""
         sched.reset()
         if (added > 0) goQueue()
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("موزیک")
-        if (ready == "loading") Hint("در حال آماده‌سازی yt-dlp و ffmpeg…")
-        if (ready.startsWith("error")) Text("yt-dlp آماده نشد: ${ready.removePrefix("error: ")}", color = MaterialTheme.colorScheme.error)
-        Field(query, { query = it }, "نام خواننده — هر املا و هر زبان (گوگوش، Mohsen Chavoshi، The Weeknd…)")
-        CheckRow("در یوتیوب هم جستجو شود (برای خواننده‌های ایرانی که کاتالوگ‌ها ندارند)", useYt) { useYt = it; prefs.musicYoutube = it }
-        CheckRow("کل دیسکوگرافی خوانده شود (کندتر، کامل‌تر)", disco) { disco = it; prefs.musicDiscography = it }
+        Title("Music")
+        if (ready == "loading") Hint("Preparing yt-dlp and ffmpeg…")
+        if (ready.startsWith("error")) Text("yt-dlp is not ready: ${ready.removePrefix("error: ")}", color = MaterialTheme.colorScheme.error)
+        Field(query, { query = it }, "Artist name — any spelling, any language (Googoosh, Mohsen Chavoshi, The Weeknd…)")
+        CheckRow("Also search YouTube (for artists missing from the catalogs)", useYt) { useYt = it; prefs.musicYoutube = it }
+        CheckRow("Read the full discography (slower, more complete)", disco) { disco = it; prefs.musicDiscography = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn(if (busy.isNotEmpty() && groups.isEmpty()) "در حال جستجو…" else "جستجوی هنرمند", {
+            Btn(if (busy.isNotEmpty() && groups.isEmpty()) "Searching…" else "Search artist", {
                 val q = query.trim()
                 if (q.isEmpty()) return@Btn
-                busy = "در حال جستجو…"; groups = emptyList(); songs = emptyList(); current = null
-                Manager.log("--- جستجو: $q ---")
+                busy = "Searching…"; groups = emptyList(); songs = emptyList(); current = null
+                Manager.log("--- Search: $q ---")
                 scope.launch {
                     val res = withContext(Dispatchers.IO) {
-                        try { api().searchArtists(q, Manager::log) } catch (e: Throwable) { Manager.log("خطا: ${e.message}"); emptyList() }
+                        try { api().searchArtists(q, Manager::log) } catch (e: Throwable) { Manager.log("Error: ${e.message}"); emptyList() }
                     }
                     groups = res; busy = ""
                     val real = res.filter { !it.youtubeOnly }
                     if (real.isNotEmpty() && real[0].relevance >= 0.85) loadSongs(real[0])
-                    else info = if (real.isEmpty()) "کاتالوگ‌ها این نام را نمی‌شناسند — گزینهٔ «فقط یوتیوب» را بزنید." else "هنرمند درست را انتخاب کنید."
+                    else info = if (real.isEmpty()) "The catalogs don't know this name — choose the 'YouTube only' option." else "Select the correct artist."
                 }
             }, primary = true, enabled = busy.isEmpty() && ready == "ready")
-            Btn(if (showLog) "پنهان کردن گزارش" else "گزارش", { showLog = !showLog })
+            Btn(if (showLog) "Hide log" else "Log", { showLog = !showLog })
         }
         if (busy.isNotEmpty()) Hint(busy)
         if (info.isNotEmpty()) Hint(info)
@@ -107,17 +107,17 @@ fun MusicScreen(goQueue: () -> Unit) {
         groups.forEach { g ->
             Card(Modifier.fillMaxWidth().clickable(enabled = busy.isEmpty()) { loadSongs(g) }) {
                 Column(Modifier.padding(10.dp)) {
-                    Text(if (g.youtubeOnly) "«${g.name}» — فقط جستجو در یوتیوب" else g.name, style = MaterialTheme.typography.titleSmall)
-                    Hint(g.sources.joinToString(" · ") + (if (g.fans > 0) " · ${g.fans} طرفدار" else "") + (if (g.albums > 0) " · ${g.albums} آلبوم" else ""))
+                    Text(if (g.youtubeOnly) "'${g.name}' — YouTube search only" else g.name, style = MaterialTheme.typography.titleSmall)
+                    Hint(g.sources.joinToString(" · ") + (if (g.fans > 0) " · ${g.fans} fans" else "") + (if (g.albums > 0) " · ${g.albums} albums" else ""))
                 }
             }
         }
 
         if (songs.isNotEmpty()) {
             HorizontalDivider()
-            Field(filter, { filter = it }, "فیلتر آهنگ‌ها")
-            CheckRow("نسخه‌های live / remix / karaoke پنهان شوند", hideVersions) { hideVersions = it; prefs.musicHideVersions = it }
-            Hint("${visible.size} آهنگ نمایش داده می‌شود · ${selected.size} انتخاب‌شده")
+            Field(filter, { filter = it }, "Filter songs")
+            CheckRow("Hide live / remix / karaoke versions", hideVersions) { hideVersions = it; prefs.musicHideVersions = it }
+            Hint("${visible.size} song(s) shown · ${selected.size} selected")
             Card(Modifier.fillMaxWidth().height(340.dp)) {
                 LazyColumn(Modifier.padding(4.dp)) {
                     itemsIndexed(visible) { i, s ->
@@ -128,7 +128,7 @@ fun MusicScreen(goQueue: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text("${i + 1}. ${s.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(listOf(s.album, s.year, if (s.duration > 0) "${s.duration / 60}:${(s.duration % 60).toString().padStart(2, '0')}" else "").filter { it.isNotEmpty() }.joinToString(" · ") +
-                                    "  ·  محبوبیت ${s.popularity}", style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                    "  ·  popularity ${s.popularity}", style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -136,31 +136,31 @@ fun MusicScreen(goQueue: () -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("انتخاب همه", { selected.clear(); selected.addAll(visible.map { sig(it) }) })
-                Btn("انتخاب ${topN.toIntOrNull() ?: 0} برتر", {
+                Btn("Select all", { selected.clear(); selected.addAll(visible.map { sig(it) }) })
+                Btn("Select top ${topN.toIntOrNull() ?: 0}", {
                     selected.clear(); selected.addAll(visible.take(topN.toIntOrNull() ?: 0).map { sig(it) })
                 })
-                Btn("هیچ", { selected.clear() })
+                Btn("None", { selected.clear() })
             }
 
-            Text("دانلود", style = MaterialTheme.typography.titleSmall)
+            Text("Download", style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field(topN, { topN = it.filter { c -> c.isDigit() }.take(4); prefs.musicTopN = topN.toIntOrNull() ?: 40 }, "تعداد برترین‌ها", Modifier.width(150.dp), number = true)
-                Btn("دانلود برترین‌ها", { queue(visible.take(topN.toIntOrNull() ?: 0)) }, primary = true)
+                Field(topN, { topN = it.filter { c -> c.isDigit() }.take(4); prefs.musicTopN = topN.toIntOrNull() ?: 40 }, "Top count", Modifier.width(150.dp), number = true)
+                Btn("Download top", { queue(visible.take(topN.toIntOrNull() ?: 0)) }, primary = true)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("دانلود انتخاب‌شده‌ها", { queue(visible.filter { sig(it) in selected }) }, enabled = selected.isNotEmpty())
-                Btn("دانلود همهٔ نمایش‌داده‌شده", { queue(visible) })
+                Btn("Download selected", { queue(visible.filter { sig(it) in selected }) }, enabled = selected.isNotEmpty())
+                Btn("Download all shown", { queue(visible) })
             }
-            Drop("فرمت:", listOf("mp3_192" to "MP3 192", "mp3_320" to "MP3 320", "m4a" to "M4A اصلی"), format) { format = it; prefs.musicFormat = it }
-            CheckRow("پوشهٔ جدا برای هر خواننده", artistFolder) { artistFolder = it }
-            CheckRow("فایل‌ها بر اساس محبوبیت شماره‌گذاری شوند (01، 02…)", numbered) { numbered = it }
-            CheckRow("آهنگ‌های قبلاً دانلودشده / داخل صف رد شوند", skipExisting) { skipExisting = it }
-            CheckRow("بلافاصله شروع شود", startNow) { startNow = it; prefs.startNow = it }
+            Drop("Format:", listOf("mp3_192" to "MP3 192", "mp3_320" to "MP3 320", "m4a" to "M4A original"), format) { format = it; prefs.musicFormat = it }
+            CheckRow("Separate folder per artist", artistFolder) { artistFolder = it }
+            CheckRow("Number files by popularity (01, 02…)", numbered) { numbered = it }
+            CheckRow("Skip songs already downloaded / in the queue", skipExisting) { skipExisting = it }
+            CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
             SchedulePicker(sched)
-            Hint("آهنگ‌ها به‌صورت صوتی گرفته و با عنوان / خواننده / آلبوم تگ می‌شوند. فقط برای استفادهٔ شخصی از موسیقی‌ای که حق کپی آن را دارید.")
+            Hint("Songs are downloaded as audio and tagged with title / artist / album. For personal use only, with music you have the right to copy.")
         } else if (current?.youtubeOnly == false || groups.isNotEmpty()) {
-            Hint("برای دیدن آهنگ‌ها یک هنرمند را انتخاب کنید.")
+            Hint("Select an artist to see its songs.")
         }
 
         if (showLog) {

@@ -89,7 +89,7 @@ class HttpEngine(
             }
             attempt++
             if (!retryable || attempt > cfg.retries) return EngineResult("failed", message)
-            cb.onNote("تلاش مجدد $attempt/${cfg.retries}…")
+            cb.onNote("Retry $attempt/${cfg.retries}…")
             try { sleepStop(minOf(1L shl attempt, 20L) * 1000) } catch (s: StopDownload) { return stopped(s.reason) }
         }
     }
@@ -169,7 +169,7 @@ class HttpEngine(
                     checkStop()
                     val n = try { input.read(buf) } catch (e: IOException) { checkStop(); throw e }
                     if (n < 0) break
-                    try { raf.write(buf, 0, n) } catch (e: IOException) { throw FatalDownloadError("خطای دیسک: ${e.message}") }
+                    try { raf.write(buf, 0, n) } catch (e: IOException) { throw FatalDownloadError("Disk error: ${e.message}") }
                     done += n; sessionBytes += n; winBytes += n
                     val now = System.nanoTime()
                     if (now - tWin >= 500_000_000L) {
@@ -186,7 +186,7 @@ class HttpEngine(
             }
         }
         checkStop()
-        if (total > 0 && done != total) throw IOException("اتصال زودتر قطع شد (${fmtSize(done)} از ${fmtSize(total)})")
+        if (total > 0 && done != total) throw IOException("Connection closed early (${fmtSize(done)} of ${fmtSize(total)})")
         cb.onProgress(done, if (total > 0) total else done, 0)
         return finalizeFile()
     }
@@ -195,7 +195,7 @@ class HttpEngine(
         val name = filename
         val target = File(workDir, name)
         if (target.exists()) target.delete()
-        if (!part.renameTo(target)) throw FatalDownloadError("ذخیرهٔ فایل ممکن نشد")
+        if (!part.renameTo(target)) throw FatalDownloadError("Could not save the file")
         return name
     }
 }

@@ -34,7 +34,7 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(channel, "Downloads", NotificationManager.IMPORTANCE_LOW))
         }
-        startFg(build(channel, "PyDownloadManager", "در حال آماده‌سازی…"))
+        startFg(build(channel, "PyDownloadManager", "Preparing…"))
         if (wake == null) {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pydm:download").apply { setReferenceCounted(false); acquire(12 * 60 * 60 * 1000L) }
@@ -51,7 +51,7 @@ class DownloadService : Service() {
                     if (++idle >= 3) break
                 } else idle = 0
                 val speed = active.sumOf { it.speed }
-                val text = "${active.size} فعال · $queued در صف" + (if (sched > 0) " · $sched زمان‌بندی" else "") +
+                val text = "${active.size} active · $queued queued" + (if (sched > 0) " · $sched scheduled" else "") +
                     (if (speed > 0) " · ↓ ${fmtSpeed(speed)}" else "")
                 val title = active.firstOrNull()?.filename ?: "PyDownloadManager"
                 nm.notify(1, build(channel, title, text))

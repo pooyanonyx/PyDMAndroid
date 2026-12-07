@@ -69,8 +69,8 @@ private fun Root(sharedText: String) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                val labels = listOf("⬇" to "افزودن", "▶" to "یوتیوب", "♪" to "موزیک",
-                    "☰" to if (activeCount > 0) "صف ($activeCount)" else "صف", "⏱" to "تاریخچه")
+                val labels = listOf("⬇" to "Add", "▶" to "YouTube", "♪" to "Music",
+                    "☰" to if (activeCount > 0) "Queue ($activeCount)" else "Queue", "⏱" to "History")
                 labels.forEachIndexed { i, (icon, label) ->
                     NavigationBarItem(
                         selected = tab == i && !settings, onClick = { tab = i; settings = false },
@@ -84,7 +84,7 @@ private fun Root(sharedText: String) {
         Column(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("PyDownloadManager", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                TextButton(onClick = { settings = !settings }) { Text(if (settings) "✕ بستن" else "⚙ تنظیمات") }
+                TextButton(onClick = { settings = !settings }) { Text(if (settings) "✕ Close" else "⚙ Settings") }
             }
             Box(Modifier.weight(1f)) {
                 if (settings) SettingsScreen()

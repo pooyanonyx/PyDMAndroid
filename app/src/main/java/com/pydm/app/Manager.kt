@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -169,6 +172,44 @@ object Manager {
         return new.size
     }
 
+    // ---- queue import / export ----
+    private fun exportable() = _items.value.filter { it.status != Status.COMPLETED && it.status != Status.CANCELLED }
+
+    fun exportableCount(): Int = exportable().size
+
+    /** The unfinished queue as a JSON document (a backup that can be imported again). */
+    fun exportQueueJson(): String {
+        val arr = JSONArray()
+        exportable().forEach { arr.put(it.toJson()) }
+        return JSONObject().put("app", "PyDownloadManager").put("version", 1)
+            .put("exported", System.currentTimeMillis()).put("items", arr).toString(2)
+    }
+
+    /** Adds the items of an exported queue file. Returns (added, skipped); items already in the queue
+     *  (same link, folder and file name) are skipped. Imported items start paused. */
+    fun importQueueJson(text: String): Pair<Int, Int> {
+        val arr = try {
+            val t = text.trim().removePrefix("\uFEFF")
+            if (t.startsWith("[")) JSONArray(t) else JSONObject(t).getJSONArray("items")
+        } catch (e: Exception) { throw IllegalArgumentException("This is not a valid queue file.") }
+        val seen = _items.value.map { Triple(it.url, it.subDir, it.filename) }.toMutableSet()
+        val now = System.currentTimeMillis()
+        val fresh = ArrayList<Item>()
+        var skipped = 0
+        for (i in 0 until arr.length()) {
+            val item = runCatching { Item.fromJson(arr.getJSONObject(i)) }.getOrNull()
+            if (item == null || item.url.isBlank() || item.status == Status.COMPLETED || item.status == Status.CANCELLED ||
+                !seen.add(Triple(item.url, item.subDir, item.filename))) { skipped++; continue }
+            val keep = item.scheduled > now
+            fresh.add(item.copy(
+                id = UUID.randomUUID().toString(), status = if (keep) Status.SCHEDULED else Status.PAUSED,
+                downloaded = 0, speed = 0, percent = -1, error = "", note = "", pending = "",
+                scheduled = if (keep) item.scheduled else 0, added = now
+            ))
+        }
+        return insert(fresh) to skipped
+    }
+
     // ---- size check ----
     fun measure(items: List<Item>, gate: Boolean = false, force: Boolean = false) {
         val todo = items.filter {
@@ -192,7 +233,7 @@ object Manager {
                     update(it.id) { x -> x.copy(total = (d * rate * 1.03).toLong(), opts = x.opts + ("size_est" to "1")) }
                 }
                 done++
-                _sizeInfo.value = "در حال اندازه‌گیری حجم… $done / ${todo.size}"
+                _sizeInfo.value = "Measuring size… $done / ${todo.size}"
             }
             synchronized(this@Manager) { todo.forEach { measuring.remove(it.id) } }
             refreshSizeInfo()
@@ -224,9 +265,9 @@ object Manager {
         val total = pend.sumOf { maxOf(it.total, it.downloaded) }
         val unknown = pend.count { it.total <= 0 }
         val est = pend.count { it.opts["size_est"] == "1" }
-        val notes = listOfNotNull(if (est > 0) "$est تخمینی" else null, if (unknown > 0) "$unknown نامشخص" else null)
-        _sizeInfo.value = (if (unknown > 0) "حداقل " else if (est > 0) "≈ " else "") + fmtSize(total) +
-            " برای ${pend.size} فایل" + if (notes.isNotEmpty()) " (${notes.joinToString("، ")})" else ""
+        val notes = listOfNotNull(if (est > 0) "$est estimated" else null, if (unknown > 0) "$unknown unknown" else null)
+        _sizeInfo.value = (if (unknown > 0) "at least " else if (est > 0) "≈ " else "") + fmtSize(total) +
+            " for ${pend.size} file(s)" + if (notes.isNotEmpty()) " (${notes.joinToString(", ")})" else ""
     }
 
     // ---- scheduler ----
@@ -313,7 +354,7 @@ object Manager {
                     update(id) { it.copy(status = Status.COMPLETED, filename = shownName, downloaded = size, total = size, speed = 0, note = "", percent = 100, pending = "") }
                     addHistory(item.copy(filename = shownName), true, "", size)
                 } catch (e: Exception) {
-                    update(id) { it.copy(status = Status.FAILED, error = "ذخیره در Downloads ناموفق: ${e.message}", speed = 0, note = "", pending = "") }
+                    update(id) { it.copy(status = Status.FAILED, error = "Saving to Downloads failed: ${e.message}", speed = 0, note = "", pending = "") }
                     addHistory(item, false, e.message ?: "", item.downloaded)
                 }
             }

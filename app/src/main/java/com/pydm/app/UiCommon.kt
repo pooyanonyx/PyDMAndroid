@@ -30,7 +30,7 @@ val Amber = Color(0xFFF2A93B)
 val Red = Color(0xFFEE6270)
 
 fun fmtWhen(ms: Long): String =
-    SimpleDateFormat("EEE dd MMM, HH:mm", Locale.getDefault()).format(Date(ms))
+    SimpleDateFormat("EEE dd MMM, HH:mm", Locale.ENGLISH).format(Date(ms))
 
 @Composable
 fun Title(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 4.dp))
@@ -90,24 +90,24 @@ fun SchedulePicker(s: ScheduleState) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("شروع: ", style = MaterialTheme.typography.bodyMedium)
+        Text("Start: ", style = MaterialTheme.typography.bodyMedium)
         Box {
             OutlinedButton(onClick = { open = true }) {
-                Text(if (s.millis() > 0) fmtWhen(s.at) else "همین حالا")
+                Text(if (s.millis() > 0) fmtWhen(s.at) else "Now")
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 fun set(ms: Long) { s.at = ms; open = false }
                 val now = System.currentTimeMillis()
-                DropdownMenuItem(text = { Text("همین حالا") }, onClick = { set(0) })
-                DropdownMenuItem(text = { Text("۳۰ دقیقه بعد") }, onClick = { set(now + 30 * 60_000) })
-                DropdownMenuItem(text = { Text("۱ ساعت بعد") }, onClick = { set(now + 60 * 60_000) })
-                DropdownMenuItem(text = { Text("۳ ساعت بعد") }, onClick = { set(now + 180 * 60_000) })
-                DropdownMenuItem(text = { Text("ساعت ۰۲:۰۰ بعدی") }, onClick = { set(nextAt(2, 0)) })
-                DropdownMenuItem(text = { Text("فردا ۰۸:۰۰") }, onClick = {
+                DropdownMenuItem(text = { Text("Now") }, onClick = { set(0) })
+                DropdownMenuItem(text = { Text("In 30 minutes") }, onClick = { set(now + 30 * 60_000) })
+                DropdownMenuItem(text = { Text("In 1 hour") }, onClick = { set(now + 60 * 60_000) })
+                DropdownMenuItem(text = { Text("In 3 hours") }, onClick = { set(now + 180 * 60_000) })
+                DropdownMenuItem(text = { Text("Next 02:00") }, onClick = { set(nextAt(2, 0)) })
+                DropdownMenuItem(text = { Text("Tomorrow 08:00") }, onClick = {
                     val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1); set(Calendar.HOUR_OF_DAY, 8); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }
                     set(c.timeInMillis)
                 })
-                DropdownMenuItem(text = { Text("ساعت دلخواه…") }, onClick = {
+                DropdownMenuItem(text = { Text("Custom time…") }, onClick = {
                     open = false
                     TimePickerDialog(ctx, { _, h, m -> s.at = nextAt(h, m) }, 22, 0, true).show()
                 })

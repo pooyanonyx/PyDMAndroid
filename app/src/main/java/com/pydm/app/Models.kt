@@ -8,9 +8,9 @@ import java.io.File
 import java.util.UUID
 
 enum class Status(val label: String) {
-    QUEUED("در صف"), SCHEDULED("زمان‌بندی‌شده"), CONNECTING("در حال اتصال"),
-    DOWNLOADING("در حال دانلود"), PAUSED("متوقف"), COMPLETED("کامل"),
-    FAILED("ناموفق"), CANCELLED("لغو شد")
+    QUEUED("Queued"), SCHEDULED("Scheduled"), CONNECTING("Connecting"),
+    DOWNLOADING("Downloading"), PAUSED("Paused"), COMPLETED("Completed"),
+    FAILED("Failed"), CANCELLED("Cancelled")
 }
 
 /** kind: "http" (direct link), "youtube" (video) or "music" (song, audio only). */

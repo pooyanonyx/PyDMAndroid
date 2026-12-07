@@ -1,5 +1,7 @@
 package com.pydm.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,15 +35,15 @@ fun QueueScreen() {
     LaunchedEffect(items.size) { Manager.refreshSizeInfo() }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("صف دانلود")
+        Title("Download queue")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("ادامهٔ همه", { Manager.resumeAll() }, primary = true)
-            Btn("توقف همه", { Manager.pauseAll() })
-            Btn("پاک‌سازی تمام‌شده‌ها", { Manager.clearFinished() })
-            Btn("محاسبهٔ حجم", { Manager.measure(Manager.items.value.filter { it.status !in listOf(Status.COMPLETED, Status.CANCELLED, Status.FAILED) }, gate = false, force = true) })
+            Btn("Resume all", { Manager.resumeAll() }, primary = true)
+            Btn("Pause all", { Manager.pauseAll() })
+            Btn("Clear finished", { Manager.clearFinished() })
+            Btn("Calculate size", { Manager.measure(Manager.items.value.filter { it.status !in listOf(Status.COMPLETED, Status.CANCELLED, Status.FAILED) }, gate = false, force = true) })
         }
-        if (sizeInfo.isNotEmpty()) Text("صف: $sizeInfo", style = MaterialTheme.typography.bodyMedium)
-        if (items.isEmpty()) Hint("صف خالی است. از «افزودن» یا «یوتیوب» یا «موزیک» دانلود اضافه کنید.")
+        if (sizeInfo.isNotEmpty()) Text("Queue: $sizeInfo", style = MaterialTheme.typography.bodyMedium)
+        if (items.isEmpty()) Hint("The queue is empty. Add downloads from Add, YouTube or Music.")
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
             items(items, key = { it.id }) { it -> ItemCard(it) { scheduleFor = it.id } }
@@ -51,16 +53,16 @@ fun QueueScreen() {
     scheduleFor?.let { id ->
         AlertDialog(
             onDismissRequest = { scheduleFor = null },
-            title = { Text("زمان‌بندی دانلود") },
-            text = { Column { Text("این دانلود در زمان انتخاب‌شده شروع شود (برنامه باید باز/فعال بماند):"); SchedulePicker(sched) } },
+            title = { Text("Schedule download") },
+            text = { Column { Text("Start this download at the selected time (the app must stay open/active):"); SchedulePicker(sched) } },
             confirmButton = {
                 TextButton(onClick = {
                     val ms = sched.millis()
                     if (ms > 0) Manager.scheduleAt(listOf(id), ms)
                     sched.reset(); scheduleFor = null
-                }) { Text("تایید") }
+                }) { Text("OK") }
             },
-            dismissButton = { TextButton(onClick = { scheduleFor = null }) { Text("لغو") } }
+            dismissButton = { TextButton(onClick = { scheduleFor = null }) { Text("Cancel") } }
         )
     }
 }
@@ -93,26 +95,26 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
                 if (p >= 0 && !(it.status == Status.COMPLETED)) append("  ·  $p%")
             }
             val statusText = when {
-                it.pending == "pause" -> "در حال توقف…"
-                it.pending == "cancel" -> "در حال لغو…"
-                it.pending == "remove" -> "در حال حذف…"
-                it.status == Status.SCHEDULED -> "زمان‌بندی‌شده — ${fmtWhen(it.scheduled)}"
+                it.pending == "pause" -> "Pausing…"
+                it.pending == "cancel" -> "Cancelling…"
+                it.pending == "remove" -> "Removing…"
+                it.status == Status.SCHEDULED -> "Scheduled — ${fmtWhen(it.scheduled)}"
                 it.status == Status.DOWNLOADING && it.note.isNotEmpty() -> it.note
-                it.status == Status.FAILED && it.error.isNotEmpty() -> "ناموفق — ${it.error}"
+                it.status == Status.FAILED && it.error.isNotEmpty() -> "Failed — ${it.error}"
                 else -> it.status.label
             }
             Text("$sizeText$extra", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor(it.status, cs), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (it.status in listOf(Status.PAUSED, Status.SCHEDULED)) TextButton({ Manager.resume(listOf(it.id)) }) { Text("▶ ادامه") }
-                if ((busy || it.status in listOf(Status.QUEUED, Status.SCHEDULED)) && it.pending.isEmpty()) TextButton({ Manager.pause(listOf(it.id)) }) { Text("⏸ توقف") }
-                if (it.status in listOf(Status.FAILED, Status.CANCELLED)) TextButton({ Manager.retry(listOf(it.id)) }) { Text("↻ تلاش مجدد") }
-                if (it.status !in listOf(Status.COMPLETED, Status.CANCELLED)) TextButton({ Manager.cancel(listOf(it.id)) }) { Text("✖ لغو") }
-                if (it.status !in listOf(Status.COMPLETED, Status.CONNECTING, Status.DOWNLOADING)) TextButton(onSchedule) { Text("🕒 زمان‌بندی") }
+                if (it.status in listOf(Status.PAUSED, Status.SCHEDULED)) TextButton({ Manager.resume(listOf(it.id)) }) { Text("▶ Resume") }
+                if ((busy || it.status in listOf(Status.QUEUED, Status.SCHEDULED)) && it.pending.isEmpty()) TextButton({ Manager.pause(listOf(it.id)) }) { Text("⏸ Pause") }
+                if (it.status in listOf(Status.FAILED, Status.CANCELLED)) TextButton({ Manager.retry(listOf(it.id)) }) { Text("↻ Retry") }
+                if (it.status !in listOf(Status.COMPLETED, Status.CANCELLED)) TextButton({ Manager.cancel(listOf(it.id)) }) { Text("✖ Cancel") }
+                if (it.status !in listOf(Status.COMPLETED, Status.CONNECTING, Status.DOWNLOADING)) TextButton(onSchedule) { Text("🕒 Schedule") }
                 TextButton({ Manager.move(it.id, -1) }) { Text("▲") }
                 TextButton({ Manager.move(it.id, 1) }) { Text("▼") }
-                TextButton({ Manager.remove(listOf(it.id)) }) { Text("🗑 حذف") }
+                TextButton({ Manager.remove(listOf(it.id)) }) { Text("🗑 Delete") }
             }
             if (it.status == Status.COMPLETED) Hint("Download/${Storage.ROOT}" + if (it.subDir.isNotEmpty()) "/${it.subDir}" else "")
         }
@@ -126,23 +128,23 @@ fun HistoryScreen() {
     var confirm by remember { mutableStateOf(false) }
     val shown = hist.reversed().filter { q.isBlank() || "${it.name} ${it.url}".lowercase().contains(q.lowercase()) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("تاریخچه")
+        Title("History")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field(q, { q = it }, "جستجوی نام یا لینک", Modifier.weight(1f))
-            Btn("پاک‌کردن همه", { confirm = true })
+            Field(q, { q = it }, "Search name or link", Modifier.weight(1f))
+            Btn("Clear all", { confirm = true })
         }
-        if (shown.isEmpty()) Hint("تاریخچه خالی است.")
+        if (shown.isEmpty()) Hint("History is empty.")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
             items(shown) { r ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(fmtWhen(r.time) + (if (r.size > 0) " · ${fmtSize(r.size)}" else "") + " · " + (if (r.ok) "کامل" else "ناموفق — ${r.error}"),
+                        Text(fmtWhen(r.time) + (if (r.size > 0) " · ${fmtSize(r.size)}" else "") + " · " + (if (r.ok) "Completed" else "Failed — ${r.error}"),
                             style = MaterialTheme.typography.bodySmall, color = if (r.ok) Green else Red, maxLines = 2)
                         Hint(r.folder)
                         Row {
-                            TextButton({ Manager.redownload(r) }) { Text("↻ دانلود دوباره") }
-                            TextButton({ Manager.removeHistory(listOf(r)) }) { Text("🗑 حذف") }
+                            TextButton({ Manager.redownload(r) }) { Text("↻ Download again") }
+                            TextButton({ Manager.removeHistory(listOf(r)) }) { Text("🗑 Delete") }
                         }
                     }
                 }
@@ -151,10 +153,10 @@ fun HistoryScreen() {
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("پاک‌کردن تاریخچه") },
-        text = { Text("کل تاریخچه پاک شود؟ (فایل‌های دانلودشده دست نمی‌خورند)") },
-        confirmButton = { TextButton({ Manager.clearHistory(); confirm = false }) { Text("بله") } },
-        dismissButton = { TextButton({ confirm = false }) { Text("خیر") } }
+        title = { Text("Clear history") },
+        text = { Text("Clear the entire history? (Downloaded files are not touched)") },
+        confirmButton = { TextButton({ Manager.clearHistory(); confirm = false }) { Text("Yes") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("No") } }
     )
 }
 
@@ -172,30 +174,69 @@ fun SettingsScreen() {
     var updMsg by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var ioMsg by remember { mutableStateOf("") }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            ioMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val n = Manager.exportableCount()
+                    val text = Manager.exportQueueJson()
+                    ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                        ?: throw java.io.IOException("Cannot open the file for writing")
+                    "Exported $n item(s)."
+                } catch (e: Throwable) { "Export failed: ${e.message}" }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            ioMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: throw java.io.IOException("Cannot open the file for reading")
+                    val (added, skipped) = Manager.importQueueJson(text)
+                    "Imported $added item(s)" + (if (skipped > 0) ", skipped $skipped (duplicates or invalid)" else "") +
+                        (if (added > 0) ". They are paused — press \"Resume all\" in the queue to start." else ".")
+                } catch (e: Throwable) { "Import failed: ${e.message}" }
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("تنظیمات")
-        Hint("تغییرها بلافاصله ذخیره می‌شوند و برای دانلودهای بعدی اعمال می‌شوند. فایل‌ها در پوشهٔ Download/PyDownloadManager ذخیره می‌شوند.")
-        Field(conc, { conc = it.filter(Char::isDigit).take(2); p.maxConcurrent = (conc.toIntOrNull() ?: 3).coerceIn(1, 10) }, "تعداد دانلود همزمان (۱ تا ۱۰)", number = true)
-        Field(retries, { retries = it.filter(Char::isDigit).take(2); p.retries = (retries.toIntOrNull() ?: 3).coerceIn(0, 20) }, "تعداد تلاش مجدد خودکار", number = true)
-        Field(timeout, { timeout = it.filter(Char::isDigit).take(3); p.timeout = (timeout.toIntOrNull() ?: 30).coerceIn(5, 300) }, "زمان‌انتظار اتصال (ثانیه)", number = true)
-        Field(limit, { limit = it.filter(Char::isDigit).take(7); p.speedLimitKb = limit.toIntOrNull() ?: 0 }, "محدودیت سرعت هر دانلود (KB/s؛ ۰ = نامحدود)", number = true)
-        Field(proxy, { proxy = it; p.proxy = it.trim() }, "پروکسی برای یوتیوب/موزیک (مثلاً socks5://127.0.0.1:10808؛ خالی = مستقیم)")
-        Field(headers, { headers = it; p.headers = it }, "هدرهای HTTP سفارشی (هر خط یکی، مثل Referer: …)", singleLine = false, minLines = 3)
-        CheckRow("خطاهای شبکهٔ یوتیوب تا موفقیت دوباره تلاش شود", forever) { forever = it; p.ytRetryForever = it }
-        CheckRow("قبل از شروع، حجم کل دانلودهای جدید اندازه‌گیری و نمایش داده شود", pre) { pre = it; p.preflight = it }
+        Title("Settings")
+        Hint("Changes are saved immediately and apply to later downloads. Files are saved in the Download/PyDownloadManager folder.")
+        Field(conc, { conc = it.filter(Char::isDigit).take(2); p.maxConcurrent = (conc.toIntOrNull() ?: 3).coerceIn(1, 10) }, "Concurrent downloads (1–10)", number = true)
+        Field(retries, { retries = it.filter(Char::isDigit).take(2); p.retries = (retries.toIntOrNull() ?: 3).coerceIn(0, 20) }, "Automatic retry count", number = true)
+        Field(timeout, { timeout = it.filter(Char::isDigit).take(3); p.timeout = (timeout.toIntOrNull() ?: 30).coerceIn(5, 300) }, "Connection timeout (seconds)", number = true)
+        Field(limit, { limit = it.filter(Char::isDigit).take(7); p.speedLimitKb = limit.toIntOrNull() ?: 0 }, "Speed limit per download (KB/s; 0 = unlimited)", number = true)
+        Field(proxy, { proxy = it; p.proxy = it.trim() }, "Proxy for YouTube/Music (e.g. socks5://127.0.0.1:10808; empty = direct)")
+        Field(headers, { headers = it; p.headers = it }, "Custom HTTP headers (one per line, e.g. Referer: …)", singleLine = false, minLines = 3)
+        CheckRow("Keep retrying YouTube network errors until success", forever) { forever = it; p.ytRetryForever = it }
+        CheckRow("Measure and show the total size of new downloads before starting", pre) { pre = it; p.preflight = it }
         HorizontalDivider()
-        Text("به‌روزرسانی yt-dlp", style = MaterialTheme.typography.titleSmall)
-        Hint("اگر یوتیوب یا موزیک ناگهان خطا داد، معمولاً با به‌روزرسانی yt-dlp درست می‌شود.")
-        Btn("به‌روزرسانی yt-dlp", {
-            updMsg = "در حال به‌روزرسانی…"
+        Text("Queue backup", style = MaterialTheme.typography.titleSmall)
+        Hint("Export saves the unfinished queue to a JSON file. Import adds the items of such a file to the current queue (duplicates are skipped, progress is not transferred).")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn("Export queue", {
+                if (Manager.exportableCount() == 0) ioMsg = "The queue is empty — nothing to export."
+                else exportLauncher.launch("pydm_queue.json")
+            })
+            Btn("Import queue", { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) })
+        }
+        if (ioMsg.isNotEmpty()) Hint(ioMsg)
+        HorizontalDivider()
+        Text("Update yt-dlp", style = MaterialTheme.typography.titleSmall)
+        Hint("If YouTube or Music suddenly fails, updating yt-dlp usually fixes it.")
+        Btn("Update yt-dlp", {
+            updMsg = "Updating…"
             scope.launch {
                 updMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     try {
                         val st = com.yausername.youtubedl_android.YoutubeDL.getInstance()
                             .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.STABLE)
-                        "نتیجه: $st"
-                    } catch (e: Throwable) { "ناموفق: ${e.message}" }
+                        "Result: $st"
+                    } catch (e: Throwable) { "Failed: ${e.message}" }
                 }
             }
         })

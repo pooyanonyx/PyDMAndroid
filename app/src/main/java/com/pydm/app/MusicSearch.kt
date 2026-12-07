@@ -74,16 +74,16 @@ class MusicApi(private val proxy: String = "") {
                 raw.add(ArtistGroup(a.optString("name"), listOf("Deezer"), deezerId = a.optString("id"),
                     fans = a.optLong("nb_fan"), albums = a.optInt("nb_album")))
             }
-            log("Deezer: ${arr.length()} هنرمند")
-        } catch (e: Exception) { log("Deezer در دسترس نیست: ${e.message}") }
+            log("Deezer: ${arr.length()} artists")
+        } catch (e: Exception) { log("Deezer unavailable: ${e.message}") }
         try {
             val arr = getJson("https://itunes.apple.com/search?term=${q(query)}&entity=musicArtist&limit=8&country=US").optJSONArray("results") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONObject(i)
                 raw.add(ArtistGroup(a.optString("artistName"), listOf("iTunes"), itunesId = a.optString("artistId")))
             }
-            log("iTunes: ${arr.length()} هنرمند")
-        } catch (e: Exception) { log("iTunes در دسترس نیست: ${e.message}") }
+            log("iTunes: ${arr.length()} artists")
+        } catch (e: Exception) { log("iTunes unavailable: ${e.message}") }
 
         // merge the same artist found in several sources
         val merged = ArrayList<ArtistGroup>()
@@ -125,7 +125,7 @@ class MusicApi(private val proxy: String = "") {
             try {
                 val top = getJson("https://api.deezer.com/artist/${g.deezerId}/top?limit=100").optJSONArray("data") ?: JSONArray()
                 for (i in 0 until top.length()) deezerSong(top.getJSONObject(i), "")?.let { list.add(it) }
-                log("Deezer: ${top.length()} آهنگ برتر")
+                log("Deezer: ${top.length()} top songs")
                 if (discography) {
                     var url: String? = "https://api.deezer.com/artist/${g.deezerId}/albums?limit=100"
                     val albums = ArrayList<JSONObject>()
@@ -147,10 +147,10 @@ class MusicApi(private val proxy: String = "") {
                                 deezerSong(t, year)?.let { list.add(it) }
                             }
                         } catch (_: Exception) { }
-                        if ((n + 1) % 10 == 0) log("Deezer: ${n + 1} آلبوم خوانده شد…")
+                        if ((n + 1) % 10 == 0) log("Deezer: ${n + 1} albums read…")
                     }
                 }
-            } catch (e: Exception) { log("Deezer ناموفق: ${e.message}") }
+            } catch (e: Exception) { log("Deezer failed: ${e.message}") }
         }
         if (g.itunesId.isNotEmpty()) {
             val list = raw.getOrPut("iTunes") { ArrayList() }
@@ -162,15 +162,15 @@ class MusicApi(private val proxy: String = "") {
                     list.add(RawSong("iTunes", t.optString("trackName"), t.optString("collectionName"),
                         t.optString("releaseDate").take(4), t.optInt("trackTimeMillis") / 1000, -i.toDouble(), ""))
                 }
-                log("iTunes: ${list.size} آهنگ")
-            } catch (e: Exception) { log("iTunes ناموفق: ${e.message}") }
+                log("iTunes: ${list.size} songs")
+            } catch (e: Exception) { log("iTunes failed: ${e.message}") }
         }
         val noCatalogue = raw.values.all { it.isEmpty() }
         if (useYoutube || noCatalogue) {
-            try { raw["YouTube"] = youtubeSongs(g.name, log).toMutableList() } catch (e: Exception) { log("YouTube ناموفق: ${e.message}") }
+            try { raw["YouTube"] = youtubeSongs(g.name, log).toMutableList() } catch (e: Exception) { log("YouTube failed: ${e.message}") }
         }
         val songs = mergeSongs(raw, g.name)
-        log("مجموع: ${songs.size} آهنگ یکتا")
+        log("Total: ${songs.size} unique songs")
         return songs
     }
 
@@ -185,7 +185,7 @@ class MusicApi(private val proxy: String = "") {
         val out = ArrayList<RawSong>()
         val seen = HashSet<String>()
         for ((qtext, n) in listOf(name to 50, "$name official audio" to 30)) {
-            log("YouTube: جستجوی «$qtext»…")
+            log("YouTube: searching '$qtext'…")
             val r = YoutubeDLRequest("ytsearch$n:$qtext")
             r.addOption("--flat-playlist"); r.addOption("-J"); r.addOption("--no-warnings")
             if (proxy.isNotBlank()) r.addOption("--proxy", proxy.trim())
@@ -205,7 +205,7 @@ class MusicApi(private val proxy: String = "") {
                     "https://www.youtube.com/watch?v=$id"))
             }
         }
-        log("YouTube: ${out.size} آهنگ")
+        log("YouTube: ${out.size} songs")
         return out
     }
 

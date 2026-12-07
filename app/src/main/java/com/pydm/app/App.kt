@@ -20,7 +20,7 @@ class App : Application() {
                 ytReady.value = "ready"
             } catch (e: Throwable) {
                 ytReady.value = "error: ${e.message}"
-                Manager.log("خطا در آماده‌سازی yt-dlp: ${e.message}")
+                Manager.log("Error preparing yt-dlp: ${e.message}")
             }
         }
     }

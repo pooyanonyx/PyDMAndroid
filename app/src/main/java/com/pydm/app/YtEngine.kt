@@ -63,7 +63,7 @@ class YtEngine(
             attempt++
             if (!cfg.ytRetryForever && attempt > cfg.retries) return EngineResult("failed", message)
             val wait = minOf(5L * attempt, 120L)
-            cb.onNote("تلاش مجدد $attempt تا ${wait}s دیگر…")
+            cb.onNote("Retry $attempt in ${wait}s…")
             try { sleepStop(wait * 1000) } catch (s: StopDownload) { return stopped(s.reason) }
         }
     }
@@ -94,8 +94,8 @@ class YtEngine(
             if (dest != null) cb.onNote("")
             if (p >= 0) cb.onPercent(p.toInt().coerceIn(0, 100), 0)
             when {
-                line.contains("[Merger]") -> cb.onNote("در حال ادغام…")
-                line.contains("[ExtractAudio]") -> cb.onNote("در حال تبدیل…")
+                line.contains("[Merger]") -> cb.onNote("Merging…")
+                line.contains("[ExtractAudio]") -> cb.onNote("Converting…")
             }
         }
     }
@@ -123,7 +123,7 @@ class YtEngine(
         val album = item.opts["album"] ?: ""
         val base = musicBasename(item.opts)
         cb.onStarted(item.filename, 0)
-        cb.onNote(if (item.url.startsWith("http")) "" else "در حال جستجو…")
+        cb.onNote(if (item.url.startsWith("http")) "" else "Searching…")
         val source = if (item.url.startsWith("http")) item.url else pickMusicSource()
         checkStop()
         cb.onNote("")
@@ -242,7 +242,7 @@ fun youtubeExpand(mode: String, source: String, proxy: String, log: (String) -> 
         val resp = YoutubeDL.getInstance().execute(r)
         val text = resp.out
         val start = text.indexOf('{')
-        if (start < 0) { log("خوانده نشد: $url"); continue }
+        if (start < 0) { log("Could not read: $url"); continue }
         val info = JSONObject(text.substring(start))
         val title = info.optString("title").ifEmpty { "playlist" }
         val arr = info.optJSONArray("entries")
@@ -253,7 +253,7 @@ fun youtubeExpand(mode: String, source: String, proxy: String, log: (String) -> 
                     ?: "https://www.youtube.com/watch?v=${e.optString("id")}"
                 out.add(YtEntry(link, e.optString("title"), title, i + 1, raw.size))
             }
-            log("$title (${raw.size} ویدیو)")
+            log("$title (${raw.size} videos)")
         } else {
             out.add(YtEntry(info.optString("webpage_url").ifEmpty { url }, info.optString("title"), null, 1, 1))
             log(title)

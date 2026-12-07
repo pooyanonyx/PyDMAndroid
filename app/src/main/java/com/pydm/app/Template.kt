@@ -16,20 +16,20 @@ data class Variable(
     fun values(): List<String> {
         val nm = name.trim()
         if (!Regex("[A-Za-z_][A-Za-z0-9_]*").matches(nm))
-            throw TemplateError("'$name' نام معتبری برای متغیر نیست (حروف انگلیسی، عدد و _).")
+            throw TemplateError("'$name' is not a valid variable name (English letters, digits and _).")
         val s = start.trim()
         var e = end.trim()
         val stepText = step.trim().ifEmpty { "1" }
-        if (s.isEmpty()) throw TemplateError("متغیر $nm: مقدار «شروع» خالی است.")
+        if (s.isEmpty()) throw TemplateError("Variable $nm: the 'start' value is empty.")
 
         if (s.contains(',')) {
             val items = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            if (items.isEmpty()) throw TemplateError("متغیر $nm: لیست مقدارها خالی است.")
+            if (items.isEmpty()) throw TemplateError("Variable $nm: the value list is empty.")
             return items
         }
         val st = stepText.toIntOrNull()?.let { Math.abs(it) }
-            ?: throw TemplateError("متغیر $nm: گام باید عدد صحیح باشد.")
-        if (st == 0) throw TemplateError("متغیر $nm: گام نمی‌تواند صفر باشد.")
+            ?: throw TemplateError("Variable $nm: step must be an integer.")
+        if (st == 0) throw TemplateError("Variable $nm: step cannot be zero.")
         if (e.isEmpty()) e = s
 
         if (s.length == 1 && e.length == 1 && s[0].isLetter() && e[0].isLetter()) {
@@ -41,9 +41,9 @@ data class Variable(
         val a = s.toLongOrNull()
         val b = e.toLongOrNull()
         if (a == null || b == null)
-            throw TemplateError("متغیر $nm: شروع/پایان باید عدد صحیح یا یک حرف باشند (یا لیست با کاما در «شروع»).")
+            throw TemplateError("Variable $nm: start/end must be integers or a single letter (or a comma-separated list in 'start').")
         val count = Math.abs(b - a) / st + 1
-        if (count > MAX_BATCH_ITEMS) throw TemplateError("متغیر $nm دارای $count مقدار است؛ خیلی زیاد.")
+        if (count > MAX_BATCH_ITEMS) throw TemplateError("Variable $nm has $count values; too many.")
         val width = if (pad > 0) pad else autoWidth(s, e)
         val seq = if (a <= b) (a..b step st.toLong()) else (a downTo b step st.toLong())
         return seq.map { if (width > 0) it.toString().padStart(width, '0') else it.toString() }
@@ -68,26 +68,26 @@ fun generateBatch(
 ): Pair<List<BatchEntry>, List<String>> {
     val tpl = template.trim()
     val ftpl = filenameTemplate.trim()
-    if (tpl.isEmpty()) throw TemplateError("اول قالب URL را وارد کنید.")
+    if (tpl.isEmpty()) throw TemplateError("Enter the URL template first.")
     val names = variables.map { it.name.trim() }
-    if (names.toSet().size != names.size) throw TemplateError("دو متغیر نام یکسان دارند.")
+    if (names.toSet().size != names.size) throw TemplateError("Two variables have the same name.")
     val used = (PLACEHOLDER_RE.findAll(tpl) + PLACEHOLDER_RE.findAll(ftpl)).map { it.groupValues[1] }.toSet()
     val missing = used - names.toSet()
     if (missing.isNotEmpty())
-        throw TemplateError("متغیرهای تعریف‌نشده در قالب: " + missing.sorted().joinToString { "{$it}" })
+        throw TemplateError("Undefined variables in the template: " + missing.sorted().joinToString { "{$it}" })
 
     val warnings = ArrayList<String>()
     val active = variables.filter { it.name.trim() in used }
     variables.filter { it.name.trim() !in used }.forEach {
-        warnings.add("متغیر '${it.name.trim()}' در قالب استفاده نشده و نادیده گرفته شد.")
+        warnings.add("Variable '${it.name.trim()}' is not used in the template and was ignored.")
     }
-    if (active.isEmpty()) warnings.add("قالب متغیری ندارد؛ فقط یک لینک ساخته شد.")
+    if (active.isEmpty()) warnings.add("The template has no variables; only one link was created.")
 
     val lists = active.map { it.values() }
     var count = 1L
     for (l in lists) {
         count *= l.size
-        if (count > MAX_BATCH_ITEMS) throw TemplateError("این کار $count دانلود می‌سازد (حداکثر $MAX_BATCH_ITEMS). بازه‌ها را کوچک‌تر کنید.")
+        if (count > MAX_BATCH_ITEMS) throw TemplateError("This would create $count downloads (max $MAX_BATCH_ITEMS). Make the ranges smaller.")
     }
     val activeNames = active.map { it.name.trim() }
     val entries = ArrayList<BatchEntry>()

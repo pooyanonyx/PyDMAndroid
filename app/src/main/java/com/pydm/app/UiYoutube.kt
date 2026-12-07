@@ -34,59 +34,59 @@ fun YoutubeScreen(goQueue: () -> Unit) {
     val sched = remember { ScheduleState() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("یوتیوب")
+        Title("YouTube")
         when {
-            ready == "loading" -> Hint("در حال آماده‌سازی yt-dlp و ffmpeg (بار اول چند ثانیه طول می‌کشد)…")
-            ready.startsWith("error") -> Text("yt-dlp آماده نشد: ${ready.removePrefix("error: ")}", color = MaterialTheme.colorScheme.error)
-            else -> Hint("yt-dlp آماده است.")
+            ready == "loading" -> Hint("Preparing yt-dlp and ffmpeg (takes a few seconds the first time)…")
+            ready.startsWith("error") -> Text("yt-dlp is not ready: ${ready.removePrefix("error: ")}", color = MaterialTheme.colorScheme.error)
+            else -> Hint("yt-dlp is ready.")
         }
         TabRow(selectedTabIndex = mode) {
-            Tab(mode == 0, { mode = 0 }, text = { Text("پلی‌لیست / تک ویدیو") })
-            Tab(mode == 1, { mode = 1 }, text = { Text("چند لینک") })
-            Tab(mode == 2, { mode = 2 }, text = { Text("چند پلی‌لیست") })
+            Tab(mode == 0, { mode = 0 }, text = { Text("Playlist / single video") })
+            Tab(mode == 1, { mode = 1 }, text = { Text("Multiple links") })
+            Tab(mode == 2, { mode = 2 }, text = { Text("Multiple playlists") })
         }
         when (mode) {
-            0 -> { Hint("لینک پلی‌لیست یا یک ویدیو. لینک ویدیویی که &list=… دارد کل پلی‌لیست حساب می‌شود."); Field(single, { single = it }, "https://www.youtube.com/playlist?list=…") }
-            1 -> { Hint("هر خط یک لینک ویدیو."); Field(links, { links = it }, "لینک‌ها", singleLine = false, minLines = 4) }
-            else -> { Hint("هر خط یک لینک پلی‌لیست."); Field(lists, { lists = it }, "پلی‌لیست‌ها", singleLine = false, minLines = 4) }
+            0 -> { Hint("A playlist link or a single video. A video link that contains &list=… is treated as the whole playlist."); Field(single, { single = it }, "https://www.youtube.com/playlist?list=…") }
+            1 -> { Hint("One video link per line."); Field(links, { links = it }, "Links", singleLine = false, minLines = 4) }
+            else -> { Hint("One playlist link per line."); Field(lists, { lists = it }, "Playlists", singleLine = false, minLines = 4) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Drop("حداکثر کیفیت:", listOf("360", "480", "720", "1080").map { it to "${it}p" }, res) { res = it; prefs.ytResolution = it }
+            Drop("Max quality:", listOf("360", "480", "720", "1080").map { it to "${it}p" }, res) { res = it; prefs.ytResolution = it }
         }
-        CheckRow("توضیحات ویدیو به‌صورت فایل .txt ذخیره شود", desc) { desc = it; prefs.ytDescription = it }
-        CheckRow("بلافاصله شروع شود", startNow) { startNow = it; prefs.startNow = it }
+        CheckRow("Save the video description as a .txt file", desc) { desc = it; prefs.ytDescription = it }
+        CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
         SchedulePicker(sched)
-        Hint("پروکسی (در صورت نیاز) از «تنظیمات» تعیین می‌شود.")
+        Hint("Set a proxy (if needed) in Settings.")
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn(if (fetching) "در حال خواندن…" else "خواندن ویدیوها", {
+            Btn(if (fetching) "Reading…" else "Read videos", {
                 val source = listOf(single, links, lists)[mode]
                 val m = listOf("playlist", "links", "playlists")[mode]
                 if (source.isBlank()) return@Btn
                 fetching = true
-                Manager.log("--- خواندن $m ---")
+                Manager.log("--- Reading $m ---")
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
                         try { youtubeExpand(m, source, prefs.proxy) { Manager.log(it) } }
-                        catch (e: Throwable) { Manager.log("خطا: ${e.message}"); emptyList() }
+                        catch (e: Throwable) { Manager.log("Error: ${e.message}"); emptyList() }
                     }
                     entries = result
                     fetching = false
-                    if (result.isEmpty()) { Manager.log("چیزی پیدا نشد — لینک و اتصال (پروکسی) را بررسی کنید."); showLog = true }
+                    if (result.isEmpty()) { Manager.log("Nothing found — check the link and connection (proxy)."); showLog = true }
                 }
             }, primary = true, enabled = !fetching && ready == "ready")
-            Btn(if (showLog) "پنهان کردن گزارش" else "گزارش", { showLog = !showLog })
+            Btn(if (showLog) "Hide log" else "Log", { showLog = !showLog })
         }
 
         if (entries.isNotEmpty()) {
-            Text("${entries.size} ویدیو آماده است. ناخواسته‌ها را با ✖ حذف کنید.", style = MaterialTheme.typography.titleSmall)
+            Text("${entries.size} video(s) ready. Remove unwanted ones with ✖.", style = MaterialTheme.typography.titleSmall)
             Card(Modifier.fillMaxWidth().height(300.dp)) {
                 LazyColumn(Modifier.padding(4.dp)) {
                     itemsIndexed(entries) { i, e ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${i + 1}", Modifier.width(36.dp), style = MaterialTheme.typography.bodySmall)
                             Column(Modifier.weight(1f)) {
-                                Text(e.title.ifEmpty { "(هنگام دانلود خوانده می‌شود)" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(e.title.ifEmpty { "(read during download)" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(e.playlist ?: e.url, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(onClick = { entries = entries.filterIndexed { j, _ -> j != i } }) { Text("✖") }
@@ -95,8 +95,8 @@ fun YoutubeScreen(goQueue: () -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("پاک کردن", { entries = emptyList() })
-                Btn("افزودن ${entries.size} به صف", {
+                Btn("Clear", { entries = emptyList() })
+                Btn("Add ${entries.size} to queue", {
                     Manager.addYoutube(entries, "YouTube", startNow, sched.millis())
                     entries = emptyList(); sched.reset(); goQueue()
                 }, primary = true)
