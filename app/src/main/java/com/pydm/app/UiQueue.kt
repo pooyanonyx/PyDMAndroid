@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 private fun statusColor(s: Status, cs: ColorScheme): Color = when (s) {
     Status.DOWNLOADING, Status.CONNECTING -> cs.primary
