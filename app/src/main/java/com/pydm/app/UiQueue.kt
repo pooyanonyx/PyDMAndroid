@@ -25,6 +25,8 @@ private fun statusColor(s: Status, cs: ColorScheme): Color = when (s) {
     else -> cs.onSurfaceVariant
 }
 
+private const val ALL_ITEMS = "*all*"
+
 @Composable
 fun QueueScreen() {
     val items by Manager.items.collectAsState()
@@ -37,7 +39,8 @@ fun QueueScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Title("Download queue")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Btn("Resume all", { Manager.resumeAll() }, primary = true)
+            Btn("🕒 Schedule all", { scheduleFor = ALL_ITEMS }, primary = true)
+            Btn("Resume all", { Manager.resumeAll() })
             Btn("Pause all", { Manager.pauseAll() })
             Btn("Clear finished", { Manager.clearFinished() })
             Btn("Calculate size", { Manager.measure(Manager.items.value.filter { it.status !in listOf(Status.COMPLETED, Status.CANCELLED, Status.FAILED) }, gate = false, force = true) })
@@ -53,12 +56,12 @@ fun QueueScreen() {
     scheduleFor?.let { id ->
         AlertDialog(
             onDismissRequest = { scheduleFor = null },
-            title = { Text("Schedule download") },
-            text = { Column { Text("Start this download at the selected time (the app must stay open/active):"); SchedulePicker(sched) } },
+            title = { Text(if (id == ALL_ITEMS) "Schedule all" else "Schedule download") },
+            text = { Column { Text(if (id == ALL_ITEMS) "Start ALL waiting downloads at the selected time (the app must stay open/active):" else "Start this download at the selected time (the app must stay open/active):"); SchedulePicker(sched) } },
             confirmButton = {
                 TextButton(onClick = {
                     val ms = sched.millis()
-                    if (ms > 0) Manager.scheduleAt(listOf(id), ms)
+                    if (ms > 0) { if (id == ALL_ITEMS) Manager.scheduleAll(ms) else Manager.scheduleAt(listOf(id), ms) }
                     sched.reset(); scheduleFor = null
                 }) { Text("OK") }
             },
@@ -107,6 +110,7 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
             Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor(it.status, cs), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (it.status != Status.COMPLETED) TextButton({ Manager.moveToEnd(it.id) }) { Text("⤓ To end") }
                 if (it.status in listOf(Status.PAUSED, Status.SCHEDULED)) TextButton({ Manager.resume(listOf(it.id)) }) { Text("▶ Resume") }
                 if ((busy || it.status in listOf(Status.QUEUED, Status.SCHEDULED)) && it.pending.isEmpty()) TextButton({ Manager.pause(listOf(it.id)) }) { Text("⏸ Pause") }
                 if (it.status in listOf(Status.FAILED, Status.CANCELLED)) TextButton({ Manager.retry(listOf(it.id)) }) { Text("↻ Retry") }
@@ -114,7 +118,6 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
                 if (it.status !in listOf(Status.COMPLETED, Status.CONNECTING, Status.DOWNLOADING)) TextButton(onSchedule) { Text("🕒 Schedule") }
                 TextButton({ Manager.move(it.id, -1) }) { Text("▲") }
                 TextButton({ Manager.move(it.id, 1) }) { Text("▼") }
-                TextButton({ Manager.moveToEnd(it.id) }) { Text("⤓ To end") }
                 TextButton({ Manager.remove(listOf(it.id)) }) { Text("🗑 Delete") }
             }
             if (it.status == Status.COMPLETED) Hint("Download/${Storage.ROOT}" + if (it.subDir.isNotEmpty()) "/${it.subDir}" else "")

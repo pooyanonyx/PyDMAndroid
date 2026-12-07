@@ -77,7 +77,7 @@ class YtEngine(
     private fun stopped(reason: String) =
         if (reason == "pause") EngineResult("paused") else EngineResult("cancelled")
 
-    private fun baseRequest(url: String): YoutubeDLRequest {
+    private fun baseRequest(url: String, light: Boolean = false): YoutubeDLRequest {
         val r = YoutubeDLRequest(url)
         r.addOption("--no-playlist")
         r.addOption("--continue")
@@ -85,7 +85,7 @@ class YtEngine(
         r.addOption("--retries", "10")
         r.addOption("--fragment-retries", "10")
         r.addOption("--socket-timeout", "30")
-        r.addOption("--concurrent-fragments", "4")
+        if (!light) r.addOption("--concurrent-fragments", "4")
         r.addOption("--trim-filenames", "150")
         if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
         return r
@@ -132,26 +132,31 @@ class YtEngine(
     /** A failed conversion / tagging step is worth another try with simpler settings; network and
      *  "video is gone" errors are not (the normal retry logic handles those). */
     private fun shouldFallback(msg: String): Boolean {
+        val low = msg.lowercase()
+        // HTTP 403 = YouTube refused THIS stream / client; another format or client usually works
+        if (low.contains("403") || low.contains("forbidden")) return true
         if (looksLikeNetworkError(msg)) return false
-        if (msg.lowercase().contains("requested format is not available")) return true
+        if (low.contains("requested format is not available")) return true
         return !isPermanentError(msg)
     }
 
     /**
-     * Audio-only download, shared by "YouTube -> Audio only" and "Music". Three attempts, so a missing
+     * Audio-only download, shared by "YouTube -> Audio only" and "Music". Four attempts, so a missing
      * encoder / tagging problem never leaves the user with nothing:
      *  1. full: best m4a stream -> convert to the chosen format + tags
      *  2. simple: any audio stream -> convert (no tags, no bitrate flag)
-     *  3. raw: keep the audio stream exactly as YouTube delivers it (no ffmpeg at all)
+     *  3. other YouTube clients, then 4. raw: keep the audio stream exactly as YouTube delivers it (no ffmpeg at all)
      */
     private fun downloadAudio(source: String, outTemplate: String, fmt: String, tags: List<Pair<String, String>>, description: Boolean): List<File> {
         val preferExt = if (fmt == "m4a") "m4a" else "mp3"
         var last: Throwable? = null
-        for (level in 0..2) {
+        for (level in 0..3) {
             checkStop()
-            val r = baseRequest(source)
-            r.addOption("-f", when (level) { 0 -> "bestaudio[ext=m4a]/bestaudio/best"; 1 -> "ba/b"; else -> "ba[ext=m4a]/ba/b" })
-            if (level <= 1) {
+            val r = baseRequest(source, light = level >= 2)
+            r.addOption("-f", when (level) { 0 -> "bestaudio[ext=m4a]/bestaudio/best"; 1 -> "bestaudio/best"; 2 -> "ba/b"; else -> "ba[ext=m4a]/ba/b" })
+            // levels 2-3: other YouTube clients (the default one can get HTTP 403 on some streams)
+            if (level >= 2) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
+            if (level <= 2) {
                 r.addOption("-x")
                 addAudioFormat(r, fmt, withQuality = level == 0)
             }
@@ -161,7 +166,7 @@ class YtEngine(
             }
             if (description) r.addOption("--write-description")
             r.addOption("-o", outTemplate)
-            cb.onNote(if (level == 0) "" else "Retrying with simpler settings…")
+            cb.onNote(if (level == 0) "" else "Retrying another way (${level + 1}/4)…")
             try {
                 YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
                 checkStop()
@@ -171,8 +176,8 @@ class YtEngine(
             } catch (e: Throwable) {
                 if (stopReason.isNotEmpty()) throw StopDownload(stopReason)
                 val msg = (e.message ?: e.toString()).trim()
-                Manager.log("Audio attempt ${level + 1}/3 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
-                if (level == 2 || !shouldFallback(msg)) throw e
+                Manager.log("Audio attempt ${level + 1}/4 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
+                if (level == 3 || !shouldFallback(msg)) throw e
                 last = e
             }
         }

@@ -454,6 +454,13 @@ object Manager {
         persist(); wakeService()
     }
 
+    /** Schedules every unfinished item that is not running right now for the same start time. */
+    fun scheduleAll(whenMs: Long): Int {
+        val ids = _items.value.filter { it.status in listOf(Status.QUEUED, Status.PAUSED, Status.SCHEDULED) && it.id !in workers }.map { it.id }
+        if (ids.isNotEmpty()) scheduleAt(ids, whenMs)
+        return ids.size
+    }
+
     fun clearFinished() {
         _items.update { l -> l.filter { it.status != Status.COMPLETED && it.status != Status.CANCELLED } }
         persist(); refreshSizeInfo()
