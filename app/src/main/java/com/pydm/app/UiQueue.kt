@@ -235,7 +235,7 @@ fun SettingsScreen() {
         if (ioMsg.isNotEmpty()) Hint(ioMsg)
         HorizontalDivider()
         Text("Update yt-dlp", style = MaterialTheme.typography.titleSmall)
-        Hint("If YouTube or Music suddenly fails, updating yt-dlp usually fixes it.")
+        Hint("yt-dlp now updates itself every 12 hours and after a YouTube error, so this is only needed if you want it right now.")
         Btn("Update yt-dlp", {
             updMsg = "Updating…"
             scope.launch {

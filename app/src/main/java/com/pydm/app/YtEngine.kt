@@ -51,6 +51,7 @@ class YtEngine(
     fun run(): EngineResult {
         workDir.mkdirs()
         var attempt = 0
+        var updatedThisRun = false
         while (true) {
             val message: String
             try {
@@ -62,8 +63,15 @@ class YtEngine(
                 if (stopReason.isNotEmpty()) return stopped(stopReason)
                 val text = (e.message ?: e.toString()).trim()
                 // yt-dlp error text: keep the line that says "ERROR:" if there is one
-                message = (text.lines().lastOrNull { it.contains("ERROR", true) } ?: text.lines().firstOrNull() ?: "error").take(200)
+                // yt-dlp always says "video data", even for a song / audio stream
+                val raw = (text.lines().lastOrNull { it.contains("ERROR", true) } ?: text.lines().firstOrNull() ?: "error").take(200)
+                message = if (item.kind == "music" || item.opts["media"] == "audio") raw.replace("video data", "audio data") else raw
                 Manager.log("yt-dlp error (${item.filename}): ${text.take(800)}")
+            }
+            if (looksLikeYoutubeBreakage(message) && !updatedThisRun) {
+                updatedThisRun = true
+                cb.onNote("Updating yt-dlp…")
+                if (YtUpdater.onFailure(ctx)) { cb.onNote(""); continue }   // newer yt-dlp installed -> try again at once
             }
             if (isPermanentError(message)) return EngineResult("failed", message)
             attempt++
@@ -152,24 +160,29 @@ class YtEngine(
      */
     private fun downloadAudio(source: String, outTemplate: String, fmt: String, tags: List<Pair<String, String>>, description: Boolean): List<File> {
         val preferExt = if (fmt == "m4a") "m4a" else "mp3"
+        // (use other YouTube client, simple settings, keep raw stream)
+        val plan = listOf(Triple(false, false, false), Triple(true, false, false), Triple(false, true, false),
+            Triple(true, true, false), Triple(true, true, true))
         var last: Throwable? = null
-        for (level in 0..3) {
+        for ((level, step) in plan.withIndex()) {
+            val (otherClient, simple, raw) = step
             checkStop()
-            val r = baseRequest(source, light = level >= 2)
-            r.addOption("-f", when (level) { 0 -> "bestaudio[ext=m4a]/bestaudio/best"; 1 -> "bestaudio/best"; 2 -> "ba/b"; else -> "ba[ext=m4a]/ba/b" })
-            // levels 2-3: other YouTube clients (the default one can get HTTP 403 on some streams)
-            if (level >= 2) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
-            if (level <= 2) {
+            val r = baseRequest(source, light = otherClient)
+            r.addOption("-f", if (simple) (if (raw) "ba[ext=m4a]/ba/b" else "ba/b") else "bestaudio[ext=m4a]/bestaudio/best")
+            // the normal client can get HTTP 403 (the desktop app solves YouTube's JS challenge, Android cannot);
+            // android_vr / web_safari / tv need no such challenge
+            if (otherClient) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
+            if (!raw) {
                 r.addOption("-x")
-                addAudioFormat(r, fmt, withQuality = level == 0)
+                addAudioFormat(r, fmt, withQuality = !simple)
             }
-            if (level == 0) {
+            if (!simple) {
                 r.addOption("--embed-metadata")
                 tags.forEach { (field, value) -> addTag(r, value, field) }
             }
             if (description) r.addOption("--write-description")
             r.addOption("-o", outTemplate)
-            cb.onNote(if (level == 0) "" else "Retrying another way (${level + 1}/4)…")
+            cb.onNote(if (level == 0) "" else "Trying another way (${level + 1}/${plan.size})…")
             try {
                 YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
                 checkStop()
@@ -179,8 +192,8 @@ class YtEngine(
             } catch (e: Throwable) {
                 if (stopReason.isNotEmpty()) throw StopDownload(stopReason)
                 val msg = (e.message ?: e.toString()).trim()
-                Manager.log("[yt-dlp ${App.ytVersion.value}] Audio attempt ${level + 1}/4 failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
-                if (level == 3 || !shouldFallback(msg)) throw e
+                Manager.log("[yt-dlp ${App.ytVersion.value}] Audio attempt ${level + 1}/${plan.size} failed (${item.filename}): ${msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(300)}")
+                if (level == plan.lastIndex || !shouldFallback(msg)) throw e
                 last = e
             }
         }
@@ -201,18 +214,33 @@ class YtEngine(
     private fun downloadVideo(): List<File> {
         if (item.opts["media"] == "audio") return downloadYoutubeAudio()
         val prefix = item.opts["prefix"] ?: ""
-        val r = baseRequest(item.url)
-        r.addOption("-f", formatSelector(item.opts["resolution"]?.toIntOrNull() ?: cfg.ytResolution))
-        r.addOption("--merge-output-format", "mp4")
-        // Opus-in-MP4 is silent in many players -> convert to AAC
-        r.addOption("--postprocessor-args", "Merger:-c:v copy -c:a aac -b:a 192k")
-        if (cfg.saveDescription) r.addOption("--write-description")
-        r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath)
         cb.onStarted(item.filename, 0)
-        cb.onNote("")
-        YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
-        checkStop()
-        return collect()
+        var last: Throwable? = null
+        for (level in 0..1) {
+            checkStop()
+            val r = baseRequest(item.url, light = level == 1)
+            r.addOption("-f", formatSelector(item.opts["resolution"]?.toIntOrNull() ?: cfg.ytResolution))
+            if (level == 1) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
+            r.addOption("--merge-output-format", "mp4")
+            // Opus-in-MP4 is silent in many players -> convert to AAC
+            r.addOption("--postprocessor-args", "Merger:-c:v copy -c:a aac -b:a 192k")
+            if (cfg.saveDescription) r.addOption("--write-description")
+            r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath)
+            cb.onNote(if (level == 0) "" else "Trying another way…")
+            try {
+                YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
+                checkStop()
+                return collect()
+            } catch (s: StopDownload) {
+                throw s
+            } catch (e: Throwable) {
+                if (stopReason.isNotEmpty()) throw StopDownload(stopReason)
+                val msg = (e.message ?: e.toString()).trim()
+                if (level == 1 || !shouldFallback(msg)) throw e
+                last = e
+            }
+        }
+        throw last ?: RuntimeException("video download failed")
     }
 
     private fun downloadMusic(): List<File> {
