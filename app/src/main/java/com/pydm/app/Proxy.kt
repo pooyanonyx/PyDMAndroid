@@ -34,6 +34,7 @@ object ProxyUtil {
     const val SOCKS5 = "socks5"
     const val HTTP = "http"
     const val MTPROTO = "mtproto"
+    const val WEB = "web"          // web proxy: only a server (address) and a secret
 
     const val MTPROTO_NOTE = "MTProto proxies only carry Telegram's own traffic. They cannot carry YouTube, music or file " +
         "downloads, so this app cannot use one. Use a SOCKS5 or Web (HTTP) proxy, or use this one inside Telegram (button below)."
@@ -56,6 +57,7 @@ object ProxyUtil {
         val host = cleanHost(c.server)
         if (host.isEmpty()) return "Enter the server address."
         if (host.any { it.isWhitespace() }) return "The server address must not contain spaces."
+        if (c.type == WEB) return if (c.secret.isBlank()) "Enter the secret." else null
         if (c.port !in 1..65535) return "Enter a port between 1 and 65535."
         return when (c.type) {
             SOCKS5, HTTP ->
@@ -67,6 +69,9 @@ object ProxyUtil {
             else -> "Unknown proxy type."
         }
     }
+
+    const val WEB_NOTE = "Web proxy: server and secret are saved, but the app does not yet know how this web proxy " +
+        "expects requests (address format and how the secret is sent), so downloads still go direct."
 
     /** Whether downloads can really go through it (MTProto cannot). */
     fun usable(c: ProxyCfg) = (c.type == SOCKS5 || c.type == HTTP) && validate(c) == null
@@ -182,6 +187,7 @@ object ProxyUtil {
         c.type == NONE -> "No proxy (direct connection)."
         validate(c) != null -> "Proxy incomplete: ${validate(c)}"
         c.type == MTPROTO -> "MTProto selected: cannot be used for downloads (direct connection is used)."
+        c.type == WEB -> "Web proxy ${cleanHost(c.server)} saved; not connected to downloads yet (direct connection is used)."
         else -> "${if (c.type == SOCKS5) "SOCKS5" else "Web proxy"} ${cleanHost(c.server)}:${c.port}" +
             if (c.forDirect) " (YouTube, Music and direct links)" else " (YouTube and Music)"
     }
@@ -191,6 +197,7 @@ object ProxyUtil {
     fun test(c: ProxyCfg): Pair<Boolean, String> {
         validate(c)?.let { return false to it }
         if (c.type == MTPROTO) return false to MTPROTO_NOTE
+        if (c.type == WEB) return false to WEB_NOTE
         if (c.type == NONE) return true to "No proxy is set; the connection is direct."
         val host = cleanHost(c.server)
         // step 1: does the proxy server accept connections at all?

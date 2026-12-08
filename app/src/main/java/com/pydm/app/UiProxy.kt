@@ -45,12 +45,16 @@ fun ProxySettings() {
     Text("Proxy for YouTube and Music", style = MaterialTheme.typography.titleSmall)
     Drop("Type:", listOf(
         ProxyUtil.NONE to "No proxy (direct)", ProxyUtil.SOCKS5 to "SOCKS5 proxy",
-        ProxyUtil.HTTP to "Web proxy (HTTP/HTTPS)", ProxyUtil.MTPROTO to "MTProto proxy"
+        ProxyUtil.WEB to "Web proxy", ProxyUtil.HTTP to "HTTP proxy (port, user, password)", ProxyUtil.MTPROTO to "MTProto proxy"
     ), type) { type = it; save() }
 
     if (type != ProxyUtil.NONE) {
-        Field(server, { server = it; save() }, "Server (e.g. 0.0.0.0 or proxy.example.com)")
-        Field(port, { port = it.filter(Char::isDigit).take(5); save() }, "Port", Modifier.fillMaxWidth(), number = true)
+        Field(server, { server = it; save() }, if (type == ProxyUtil.WEB) "Server" else "Server (e.g. 0.0.0.0 or proxy.example.com)")
+        if (type != ProxyUtil.WEB) Field(port, { port = it.filter(Char::isDigit).take(5); save() }, "Port", Modifier.fillMaxWidth(), number = true)
+    }
+    if (type == ProxyUtil.WEB) {
+        Field(secret, { secret = it; save() }, "Secret")
+        Text(ProxyUtil.WEB_NOTE, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
     if (type == ProxyUtil.SOCKS5 || type == ProxyUtil.HTTP) {
         Field(user, { user = it; save() }, "Username (leave empty if none)")
@@ -73,7 +77,6 @@ fun ProxySettings() {
             } catch (e: Exception) { "Telegram is not installed." }
         }, enabled = err == null)
     }
-    if (type == ProxyUtil.HTTP) Hint("A web proxy needs a server and a port. A \"secret\" only exists for MTProto; if your provider gave you a username and password, enter them above.")
 
     if (type != ProxyUtil.NONE && err != null) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
