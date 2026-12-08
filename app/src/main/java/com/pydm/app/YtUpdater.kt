@@ -18,7 +18,9 @@ object YtUpdater {
     /** Runs the update (blocking). True only when a newer yt-dlp was really installed. */
     fun updateNow(ctx: Context): Boolean = synchronized(lock) {
         try {
-            val st = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY)
+            val st = ProxyUtil.withDefaultProxy(Manager.prefs.proxyCfg()) {
+                YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY)
+            }
             sp(ctx).edit().putLong("last", System.currentTimeMillis()).apply()
             Manager.log("yt-dlp auto-update: $st")
             st?.toString()?.contains("DONE", ignoreCase = true) == true

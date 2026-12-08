@@ -176,7 +176,6 @@ fun SettingsScreen() {
     var timeout by remember { mutableStateOf(p.timeout.toString()) }
     var limit by remember { mutableStateOf(p.speedLimitKb.toString()) }
     var headers by remember { mutableStateOf(p.headers) }
-    var proxy by remember { mutableStateOf(p.proxy) }
     var forever by remember { mutableStateOf(p.ytRetryForever) }
     var pre by remember { mutableStateOf(p.preflight) }
     var updMsg by remember { mutableStateOf("") }
@@ -218,7 +217,9 @@ fun SettingsScreen() {
         Field(retries, { retries = it.filter(Char::isDigit).take(2); p.retries = (retries.toIntOrNull() ?: 3).coerceIn(0, 20) }, "Automatic retry count", number = true)
         Field(timeout, { timeout = it.filter(Char::isDigit).take(3); p.timeout = (timeout.toIntOrNull() ?: 30).coerceIn(5, 300) }, "Connection timeout (seconds)", number = true)
         Field(limit, { limit = it.filter(Char::isDigit).take(7); p.speedLimitKb = limit.toIntOrNull() ?: 0 }, "Speed limit per download (KB/s; 0 = unlimited)", number = true)
-        Field(proxy, { proxy = it; p.proxy = it.trim() }, "Proxy for YouTube/Music (e.g. socks5://127.0.0.1:10808; empty = direct)")
+        HorizontalDivider()
+        ProxySettings()
+        HorizontalDivider()
         Field(headers, { headers = it; p.headers = it }, "Custom HTTP headers (one per line, e.g. Referer: …)", singleLine = false, minLines = 3)
         CheckRow("Keep retrying YouTube network errors until success", forever) { forever = it; p.ytRetryForever = it }
         CheckRow("Measure and show the total size of new downloads before starting", pre) { pre = it; p.preflight = it }

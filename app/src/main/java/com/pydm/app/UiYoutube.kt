@@ -69,7 +69,7 @@ fun YoutubeScreen(goQueue: () -> Unit) {
         CheckRow("Save the video description as a .txt file", desc) { desc = it; prefs.ytDescription = it }
         CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
         SchedulePicker(sched)
-        Hint("Set a proxy (if needed) in Settings.")
+        Hint("Proxy: ${ProxyUtil.describe(prefs.proxyCfg())} (change it in Settings).")
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn(if (fetching) "Reading…" else "Read videos", {

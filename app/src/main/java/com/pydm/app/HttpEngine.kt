@@ -17,6 +17,7 @@ data class EngineConfig(
     val speedLimitBytes: Long = 0,
     val headers: Map<String, String> = emptyMap(),
     val proxy: String = "",
+    val proxyCfg: ProxyCfg = ProxyCfg(),
     val ytResolution: Int = 720,
     val ytRetryForever: Boolean = false,
     val saveDescription: Boolean = true
@@ -60,11 +61,13 @@ class HttpEngine(
         }
     }
 
-    private fun client(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(cfg.timeout.toLong(), TimeUnit.SECONDS)
-        .readTimeout(cfg.timeout.toLong(), TimeUnit.SECONDS)
-        .followRedirects(true).followSslRedirects(true)
-        .build()
+    private fun client(): OkHttpClient = ProxyUtil.applyTo(
+        OkHttpClient.Builder()
+            .connectTimeout(cfg.timeout.toLong(), TimeUnit.SECONDS)
+            .readTimeout(cfg.timeout.toLong(), TimeUnit.SECONDS)
+            .followRedirects(true).followSslRedirects(true),
+        cfg.proxyCfg, enabled = cfg.proxyCfg.forDirect
+    ).build()
 
     fun run(): EngineResult {
         workDir.mkdirs()

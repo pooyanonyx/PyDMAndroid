@@ -42,7 +42,7 @@ fun MusicScreen(goQueue: () -> Unit) {
     val selected = remember { mutableStateListOf<String>() }   // song signatures
     val sched = remember { ScheduleState() }
 
-    fun api() = MusicApi(prefs.proxy)
+    fun api() = MusicApi(prefs.proxyCfg())
     fun sig(s: Song) = songSignature(s.artist, s.title)
 
     fun loadSongs(g: ArtistGroup) {

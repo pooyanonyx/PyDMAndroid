@@ -125,7 +125,27 @@ class Prefs(ctx: Context) {
     var timeout: Int get() = sp.getInt("timeout", 30); set(v) = sp.edit().putInt("timeout", v).apply()
     var speedLimitKb: Int get() = sp.getInt("speedLimitKb", 0); set(v) = sp.edit().putInt("speedLimitKb", v).apply()
     var headers: String get() = sp.getString("headers", "") ?: ""; set(v) = sp.edit().putString("headers", v).apply()
-    var proxy: String get() = sp.getString("proxy", "") ?: ""; set(v) = sp.edit().putString("proxy", v).apply()
+    // ---- proxy (type / server / port / user / password / secret) ----
+    var proxyType: String get() = sp.getString("proxyType", ProxyUtil.NONE) ?: ProxyUtil.NONE; set(v) = sp.edit().putString("proxyType", v).apply()
+    fun proxyCfg() = ProxyCfg(
+        type = proxyType, server = sp.getString("proxyServer", "") ?: "", port = sp.getInt("proxyPort", 0),
+        user = sp.getString("proxyUser", "") ?: "", password = sp.getString("proxyPass", "") ?: "",
+        secret = sp.getString("proxySecret", "") ?: "", forDirect = sp.getBoolean("proxyDirect", false)
+    )
+    fun saveProxy(c: ProxyCfg) = sp.edit().putString("proxyType", c.type).putString("proxyServer", c.server).putInt("proxyPort", c.port)
+        .putString("proxyUser", c.user).putString("proxyPass", c.password).putString("proxySecret", c.secret)
+        .putBoolean("proxyDirect", c.forDirect).apply()
+    /** The proxy as a URL for yt-dlp ("" = direct; MTProto cannot be used for downloads). */
+    val proxy: String get() = ProxyUtil.ytUrl(proxyCfg())
+
+    init {
+        // older versions had one free-text field "proxy" (a URL)
+        if (!sp.contains("proxyType")) {
+            val old = sp.getString("proxy", "")?.trim().orEmpty()
+            val c = if (old.isNotEmpty()) ProxyUtil.parseLink(old).cfg else null
+            if (c != null) saveProxy(c) else sp.edit().putString("proxyType", ProxyUtil.NONE).apply()
+        }
+    }
     var ytResolution: String get() = sp.getString("ytResolution", "720") ?: "720"; set(v) = sp.edit().putString("ytResolution", v).apply()
     var ytFormat: String get() = sp.getString("ytFormat", "video") ?: "video"; set(v) = sp.edit().putString("ytFormat", v).apply()
     var ytAudioFormat: String get() = sp.getString("ytAudioFormat", "mp3_192") ?: "mp3_192"; set(v) = sp.edit().putString("ytAudioFormat", v).apply()

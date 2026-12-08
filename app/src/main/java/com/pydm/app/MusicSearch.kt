@@ -40,18 +40,11 @@ private class RawSong(
     val duration: Int, val metric: Double, val url: String
 )
 
-class MusicApi(private val proxy: String = "") {
+class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
+    private val proxy: String = ProxyUtil.ytUrl(proxyCfg)    // for yt-dlp
+
     private val client: OkHttpClient by lazy {
-        val b = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS)
-        val p = proxy.trim()
-        if (p.isNotEmpty()) {
-            try {
-                val u = java.net.URI(p)
-                val type = if (u.scheme?.startsWith("socks") == true) Proxy.Type.SOCKS else Proxy.Type.HTTP
-                b.proxy(Proxy(type, InetSocketAddress(u.host, u.port)))
-            } catch (_: Exception) { }
-        }
-        b.build()
+        ProxyUtil.applyTo(OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS), proxyCfg).build()
     }
 
     private fun getJson(url: String): JSONObject {

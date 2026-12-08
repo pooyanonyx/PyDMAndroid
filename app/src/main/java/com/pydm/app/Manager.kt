@@ -223,7 +223,8 @@ object Manager {
         if (gate) synchronized(this) { todo.forEach { measuring.add(it.id) } }
         scope.launch {
             val deadline = System.currentTimeMillis() + 90_000
-            val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+            val pc = prefs.proxyCfg()
+            val client = ProxyUtil.applyTo(OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS), pc, enabled = pc.forDirect).build()
             var done = 0
             for (it in todo) {
                 if (System.currentTimeMillis() > deadline) break
@@ -287,7 +288,7 @@ object Manager {
 
     private fun config(): EngineConfig = EngineConfig(
         timeout = prefs.timeout, retries = prefs.retries, speedLimitBytes = prefs.speedLimitKb * 1024L,
-        headers = parseHeaders(prefs.headers), proxy = prefs.proxy,
+        headers = parseHeaders(prefs.headers), proxy = prefs.proxy, proxyCfg = prefs.proxyCfg(),
         ytResolution = prefs.ytResolution.toIntOrNull() ?: 720, ytRetryForever = prefs.ytRetryForever,
         saveDescription = prefs.ytDescription
     )
