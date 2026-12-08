@@ -160,5 +160,7 @@ class Prefs(ctx: Context) {
     var musicNumbered: Boolean get() = sp.getBoolean("musicNumbered", false); set(v) = sp.edit().putBoolean("musicNumbered", v).apply()
     var musicSkipExisting: Boolean get() = sp.getBoolean("musicSkipExisting", true); set(v) = sp.edit().putBoolean("musicSkipExisting", v).apply()
     var musicYoutube: Boolean get() = sp.getBoolean("musicYoutube", true); set(v) = sp.edit().putBoolean("musicYoutube", v).apply()
+    var musicStrictLength: Boolean get() = sp.getBoolean("musicStrictLength", true); set(v) = sp.edit().putBoolean("musicStrictLength", v).apply()
+    var ytSelfTest: Boolean get() = sp.getBoolean("ytSelfTest", true); set(v) = sp.edit().putBoolean("ytSelfTest", v).apply()
     var musicDiscography: Boolean get() = sp.getBoolean("musicDiscography", true); set(v) = sp.edit().putBoolean("musicDiscography", v).apply()
 }

@@ -1,7 +1,9 @@
 package com.pydm.app
 
 import android.content.Context
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Keeps yt-dlp current without the user opening Settings (the desktop version gets this from
@@ -12,21 +14,38 @@ object YtUpdater {
     private const val CHECK_EVERY_MS = 12L * 3600 * 1000
     private const val FAILURE_COOLDOWN_MS = 20L * 60 * 1000
     @Volatile private var lastFailureTry = 0L
+    /** YouTube / music items are not started while the yt-dlp file is being replaced. */
+    val busy = MutableStateFlow(false)
+
+    fun readVersion() {
+        try {
+            val r = YoutubeDLRequest(emptyList<String>())
+            r.addOption("--version")
+            App.ytVersion.value = YoutubeDL.getInstance().execute(r).out.trim().lines().firstOrNull() ?: "?"
+            Manager.log("yt-dlp version: ${App.ytVersion.value}")
+        } catch (e: Throwable) { Manager.log("Could not read the yt-dlp version: ${e.message}") }
+    }
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("ytdlp_auto", Context.MODE_PRIVATE)
 
     /** Runs the update (blocking). True only when a newer yt-dlp was really installed. */
     fun updateNow(ctx: Context): Boolean = synchronized(lock) {
+        busy.value = true
         try {
             val st = ProxyUtil.withDefaultProxy(Manager.prefs.proxyCfg()) {
                 YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY)
             }
             sp(ctx).edit().putLong("last", System.currentTimeMillis()).apply()
             Manager.log("yt-dlp auto-update: $st")
-            st?.toString()?.contains("DONE", ignoreCase = true) == true
+            val done = st?.toString()?.contains("DONE", ignoreCase = true) == true
+            if (done) { YtRuntime.unsupported = false; readVersion() }
+            done
         } catch (e: Throwable) {
             Manager.log("yt-dlp auto-update failed: ${e.message}")
             false
+        } finally {
+            busy.value = false
+            Manager.schedule()
         }
     }
 

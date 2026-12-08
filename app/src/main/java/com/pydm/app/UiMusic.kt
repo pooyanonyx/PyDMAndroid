@@ -35,6 +35,7 @@ fun MusicScreen(goQueue: () -> Unit) {
     var format by remember { mutableStateOf(prefs.musicFormat) }
     var artistFolder by remember { mutableStateOf(prefs.musicArtistFolder) }
     var numbered by remember { mutableStateOf(prefs.musicNumbered) }
+    var strictLength by remember { mutableStateOf(prefs.musicStrictLength) }
     var skipExisting by remember { mutableStateOf(prefs.musicSkipExisting) }
     var startNow by remember { mutableStateOf(prefs.startNow) }
     var showLog by remember { mutableStateOf(false) }
@@ -68,7 +69,8 @@ fun MusicScreen(goQueue: () -> Unit) {
         prefs.musicFormat = format; prefs.musicArtistFolder = artistFolder; prefs.musicNumbered = numbered; prefs.musicSkipExisting = skipExisting
         val rank = songs.filter { !(hideVersions && it.variant) }.withIndex().associate { sig(it.value) to it.index + 1 }
         val entries = list.map { s ->
-            Manager.MusicEntry(g.name, s.title, s.album, s.year, s.duration, s.url, rank[sig(s)] ?: 1, songs.size, listOf(g.name))
+            Manager.MusicEntry(g.name, s.title, s.album, s.year, s.duration, s.url, rank[sig(s)] ?: 1, songs.size,
+                listOf(g.name, query.trim()).filter { it.isNotEmpty() }.distinct(), s.extra)
         }
         val (added, skipped) = Manager.addMusic(entries, startNow, sched.millis())
         info = "$added song(s) added to the queue" + if (skipped > 0) " · $skipped duplicate(s) skipped" else ""
@@ -153,12 +155,13 @@ fun MusicScreen(goQueue: () -> Unit) {
                 Btn("Download all shown", { queue(visible) })
             }
             Drop("Format:", listOf("mp3_128" to "MP3 128", "mp3_192" to "MP3 192", "mp3_256" to "MP3 256", "mp3_320" to "MP3 320", "m4a" to "M4A original"), format) { format = it; prefs.musicFormat = it }
+            CheckRow("Only the exact length (rejects live / cover / wrong versions)", strictLength) { strictLength = it; prefs.musicStrictLength = it }
             CheckRow("Separate folder per artist", artistFolder) { artistFolder = it }
             CheckRow("Number files by popularity (01, 02…)", numbered) { numbered = it }
             CheckRow("Skip songs already downloaded / in the queue", skipExisting) { skipExisting = it }
             CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
             SchedulePicker(sched)
-            Hint("Songs are downloaded as audio and tagged with title / artist / album. For personal use only, with music you have the right to copy.")
+            Hint("Songs are saved in Music/PyDownloadManager with name, artist, album and cover. For personal use only, with music you have the right to copy.")
         } else if (current?.youtubeOnly == false || groups.isNotEmpty()) {
             Hint("Select an artist to see its songs.")
         }

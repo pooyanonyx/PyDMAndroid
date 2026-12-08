@@ -1,6 +1,7 @@
 package com.pydm.app
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
@@ -71,6 +72,7 @@ class YtEngine(
             if (looksLikeYoutubeBreakage(message) && !updatedThisRun) {
                 updatedThisRun = true
                 cb.onNote("Updating yt-dlp…")
+                YtRuntime.clearCache(ctx)       // a stale solved player also gives 403
                 if (YtUpdater.onFailure(ctx)) { cb.onNote(""); continue }   // newer yt-dlp installed -> try again at once
             }
             if (isPermanentError(message)) return EngineResult("failed", message)
@@ -94,7 +96,7 @@ class YtEngine(
         r.addOption("--fragment-retries", "10")
         r.addOption("--socket-timeout", "30")
         if (!light) r.addOption("--concurrent-fragments", "4")
-        r.addOption("--trim-filenames", "150")
+        YtRuntime.apply(ctx, r)
         if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
         return r
     }
@@ -124,16 +126,6 @@ class YtEngine(
         }
     }
 
-    /** yt-dlp treats a plain word in "FROM:TO" as the NAME OF A FIELD (so "Eminem" would be looked up as a
-     *  field and the tag became "NA"). A trailing space makes it a literal text; the regex trims it again. */
-    private fun addTag(r: YoutubeDLRequest, value: String, field: String) {
-        val v = value.replace(":", " ").replace("%", "").replace(Regex("[\\r\\n]+"), " ").trim()
-        if (v.isEmpty()) return
-        // same form as the old working version; only a lone plain word (read as a field name) gets the space trick
-        if (Regex("[A-Za-z_]+").matches(v)) r.addOption("--parse-metadata", "$v :(?P<$field>.+?)\\s*$")
-        else r.addOption("--parse-metadata", "$v:(?P<$field>.+)")
-    }
-
     private fun looksLikeNetworkError(msg: String): Boolean {
         val low = msg.lowercase()
         return listOf("timed out", "timeout", "unable to download", "connection", "temporary failure", "name resolution",
@@ -152,13 +144,11 @@ class YtEngine(
     }
 
     /**
-     * Audio-only download, shared by "YouTube -> Audio only" and "Music". Four attempts, so a missing
-     * encoder / tagging problem never leaves the user with nothing:
-     *  1. full: best m4a stream -> convert to the chosen format + tags
-     *  2. simple: any audio stream -> convert (no tags, no bitrate flag)
-     *  3. other YouTube clients, then 4. raw: keep the audio stream exactly as YouTube delivers it (no ffmpeg at all)
+     * Audio-only download, shared by "YouTube -> Audio only" and "Music". Tags and cover are written
+     * afterwards by the app (AudioTagger). Fallbacks, so a missing encoder never leaves nothing:
+     *  normal -> other YouTube clients -> any audio stream -> keep the stream as delivered (no ffmpeg)
      */
-    private fun downloadAudio(source: String, outTemplate: String, fmt: String, tags: List<Pair<String, String>>, description: Boolean): List<File> {
+    private fun downloadAudio(source: String, outTemplate: String, fmt: String, description: Boolean, info: Boolean): List<File> {
         val preferExt = if (fmt == "m4a") "m4a" else "mp3"
         // (use other YouTube client, simple settings, keep raw stream)
         val plan = listOf(Triple(false, false, false), Triple(true, false, false), Triple(false, true, false),
@@ -167,20 +157,16 @@ class YtEngine(
         for ((level, step) in plan.withIndex()) {
             val (otherClient, simple, raw) = step
             checkStop()
+            if (level > 0) deletePartial()       // another stream must not be appended to an old piece
             val r = baseRequest(source, light = otherClient)
             r.addOption("-f", if (simple) (if (raw) "ba[ext=m4a]/ba/b" else "ba/b") else "bestaudio[ext=m4a]/bestaudio/best")
-            // the normal client can get HTTP 403 (the desktop app solves YouTube's JS challenge, Android cannot);
-            // android_vr / web_safari / tv need no such challenge
             if (otherClient) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
             if (!raw) {
                 r.addOption("-x")
                 addAudioFormat(r, fmt, withQuality = !simple)
             }
-            if (!simple) {
-                r.addOption("--embed-metadata")
-                tags.forEach { (field, value) -> addTag(r, value, field) }
-            }
             if (description) r.addOption("--write-description")
+            if (info) r.addOption("--write-info-json")
             r.addOption("-o", outTemplate)
             cb.onNote(if (level == 0) "" else "Trying another way (${level + 1}/${plan.size})…")
             try {
@@ -200,15 +186,56 @@ class YtEngine(
         throw last ?: RuntimeException("audio download failed")
     }
 
+    private fun deletePartial() {
+        workDir.listFiles()?.filter { it.name.endsWith(".part") || it.name.endsWith(".ytdl") }?.forEach { it.delete() }
+    }
+
     /** A YouTube link downloaded as sound only. */
     private fun downloadYoutubeAudio(): List<File> {
         val prefix = item.opts["prefix"] ?: ""
         cb.onStarted(item.filename, 0)
         cb.onNote("")
-        return downloadAudio(
-            item.url, File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath,
-            item.opts["audio_format"] ?: "mp3_192", emptyList(), cfg.saveDescription
+        val files = downloadAudio(
+            item.url, File(workDir, prefix.replace("%", "%%") + "%(title).180B.%(ext)s").absolutePath,
+            item.opts["audio_format"] ?: "mp3_192", cfg.saveDescription, info = true
         )
+        tagYoutubeAudio(files.first())
+        return files
+    }
+
+    /** Name, singer and cover of a plain YouTube video, taken from what yt-dlp knows about it. */
+    private fun tagYoutubeAudio(media: File) {
+        try {
+            val infoFile = workDir.listFiles()?.firstOrNull { it.name.endsWith(".info.json") } ?: return
+            val j = JSONObject(infoFile.readText())
+            fun s(k: String) = if (j.isNull(k)) "" else j.optString(k)
+            var title = s("track")
+            var artist = s("artist").ifEmpty { s("creator") }
+            val videoTitle = s("title")
+            val channel = s("channel").ifEmpty { s("uploader") }.removeSuffix(" - Topic").removeSuffix("VEVO").trim()
+            if (title.isEmpty()) {
+                val parts = videoTitle.split(Regex("\\s[-–—]\\s"), limit = 2)
+                if (artist.isEmpty() && parts.size == 2) { artist = parts[0].trim(); title = parts[1].trim() }
+                else title = videoTitle
+            }
+            val t = AudioTagger.Tags()
+            t.title = title
+            t.artist = artist.ifEmpty { channel }
+            t.albumArtist = t.artist
+            t.album = s("album")
+            t.year = s("release_year").ifEmpty { s("release_date").ifEmpty { s("upload_date") }.take(4) }
+            cb.onNote("Adding cover and tags…")
+            t.coverJpeg = MusicMeta(cfg.proxyCfg).cover("", item.url)
+            writeTags(media, t)
+        } catch (e: Exception) {
+            Manager.log("Tags could not be written (${media.name}): ${e.message}")
+        }
+    }
+
+    private fun writeTags(media: File, t: AudioTagger.Tags) {
+        if (!AudioTagger.write(media, t))
+            Manager.log("${media.name}: a .${media.extension} file cannot hold tags / a cover; saved without them.")
+        else if (t.coverJpeg == null) Manager.log("${media.name}: no cover picture was found.")
     }
 
     private fun downloadVideo(): List<File> {
@@ -218,6 +245,7 @@ class YtEngine(
         var last: Throwable? = null
         for (level in 0..1) {
             checkStop()
+            if (level > 0) deletePartial()
             val r = baseRequest(item.url, light = level == 1)
             r.addOption("-f", formatSelector(item.opts["resolution"]?.toIntOrNull() ?: cfg.ytResolution))
             if (level == 1) r.addOption("--extractor-args", "youtube:player_client=android_vr,web_safari,tv")
@@ -225,7 +253,7 @@ class YtEngine(
             // Opus-in-MP4 is silent in many players -> convert to AAC
             r.addOption("--postprocessor-args", "Merger:-c:v copy -c:a aac -b:a 192k")
             if (cfg.saveDescription) r.addOption("--write-description")
-            r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title)s.%(ext)s").absolutePath)
+            r.addOption("-o", File(workDir, prefix.replace("%", "%%") + "%(title).180B.%(ext)s").absolutePath)
             cb.onNote(if (level == 0) "" else "Trying another way…")
             try {
                 YoutubeDL.getInstance().execute(r, processId = item.id, callback = progress())
@@ -246,33 +274,116 @@ class YtEngine(
     private fun downloadMusic(): List<File> {
         val fmt = item.opts["audio_format"] ?: "mp3_192"
         val base = musicBasename(item.opts)
+        val template = File(workDir, base.replace("%", "%%") + ".%(ext)s").absolutePath
+        val expected = item.opts["duration"]?.toIntOrNull() ?: 0
+        val strict = item.opts["strict"] != "0"
         cb.onStarted(item.filename, 0)
-        cb.onNote(if (item.url.startsWith("http")) "" else "Searching…")
-        val source = if (item.url.startsWith("http")) item.url else pickMusicSource()
-        checkStop()
-        cb.onNote("")
-        // tags come from the song list, not from the YouTube title
-        val tags = listOf("title" to (item.opts["title"] ?: ""), "artist" to (item.opts["artist"] ?: ""), "album" to (item.opts["album"] ?: ""))
-        return downloadAudio(source, File(workDir, base.replace("%", "%%") + ".%(ext)s").absolutePath, fmt, tags, false)
+
+        // the link from the song list first - but only if its length agrees with the catalogue
+        val direct = item.url.takeIf { it.startsWith("http") }
+            ?.takeIf { !strict || MusicMatch.durationOk(expected, item.opts["yt_duration"]?.toIntOrNull() ?: 0) }
+        val tried = HashSet<String>()
+        var searched: List<String>? = null
+        var problem = "no matching YouTube result for this song"
+        while (tried.size < 4) {
+            checkStop()
+            val source = if (direct != null && direct !in tried) direct else {
+                if (searched == null) { cb.onNote("Searching…"); searched = searchMusicSources(expected, strict) }
+                searched!!.firstOrNull { it !in tried } ?: break
+            }
+            tried.add(source)
+            useSource(source)
+            cb.onNote("")
+            val files = try {
+                downloadAudio(source, template, fmt, description = false, info = false)
+            } catch (s: StopDownload) {
+                throw s
+            } catch (e: Throwable) {
+                val msg = e.message ?: e.toString()
+                if (stopReason.isNotEmpty() || !isPermanentError(msg)) throw e
+                problem = msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(150)
+                continue                                  // this upload is gone: try the next one
+            }
+            val actual = secondsOf(files.first())
+            if (strict && !MusicMatch.durationOk(expected, actual)) {
+                problem = "wrong length (${clock(actual)} instead of ${clock(expected)})"
+                Manager.log("${item.filename}: rejected $source, $problem")
+                workDir.listFiles()?.forEach { it.delete() }
+                continue
+            }
+            tagSong(files.first(), source)
+            return files
+        }
+        // "video unavailable" = permanent: retrying the same search would not help
+        throw RuntimeException("ERROR: video unavailable for this song: $problem" +
+            if (strict) ". Turn off \"Only the exact length\" to accept other versions." else "")
     }
 
-    /** No direct link: search YouTube and pick the entry that fits best (title, artist, length). */
-    private fun pickMusicSource(): String {
-        val query = item.opts["query"] ?: "${item.opts["artist"]} ${item.opts["title"]}"
-        val r = YoutubeDLRequest("ytsearch8:$query")
-        r.addOption("--flat-playlist")
-        r.addOption("-J")
-        r.addOption("--no-warnings")
-        if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
-        val out = YoutubeDL.getInstance().execute(r, processId = item.id + "-s").out
-        val entries = JSONObject(out.substring(out.indexOf('{'))).optJSONArray("entries")
-        val list = ArrayList<JSONObject>()
-        if (entries != null) for (i in 0 until entries.length()) entries.optJSONObject(i)?.let { list.add(it) }
-        val variants = (item.opts["artist_variants"] ?: item.opts["artist"] ?: "").split("|").filter { it.isNotBlank() }
-        val best = pickBestCandidate(list, variants, item.opts["title"] ?: "", (item.opts["duration"] ?: "0").toIntOrNull() ?: 0)
-            ?: throw RuntimeException("video unavailable: no matching YouTube result for this song")
-        val u = best.optString("url")
-        return if (u.startsWith("http")) u else "https://www.youtube.com/watch?v=${best.optString("id")}"
+    /** A partial file of another upload must never be continued. */
+    private fun useSource(source: String) {
+        val marker = File(workDir, "source.txt")
+        if (marker.exists() && marker.readText() != source) workDir.listFiles()?.forEach { it.delete() }
+        workDir.mkdirs()
+        marker.writeText(source)
+    }
+
+    private fun tagSong(media: File, source: String) {
+        try {
+            cb.onNote("Adding cover and tags…")
+            val api = MusicMeta(cfg.proxyCfg)
+            val m = api.resolve(item.opts)
+            val t = AudioTagger.Tags()
+            t.title = m["title"].orEmpty()
+            t.artist = m["artist"].orEmpty()
+            t.albumArtist = m["album_artist"].orEmpty().ifEmpty { t.artist }
+            t.album = m["album"].orEmpty()
+            t.year = m["year"].orEmpty()
+            t.genre = m["genre"].orEmpty()
+            t.track = m["track_no"]?.toIntOrNull() ?: 0
+            t.trackTotal = m["track_total"]?.toIntOrNull() ?: 0
+            t.disc = m["disc_no"]?.toIntOrNull() ?: 0
+            t.coverJpeg = api.cover(m["cover"].orEmpty(), source)
+            writeTags(media, t)
+        } catch (e: Exception) {
+            Manager.log("Tags could not be written (${media.name}): ${e.message}")
+        }
+    }
+
+    private fun secondsOf(f: File): Int {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(f.absolutePath)
+            ((r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000).toInt()
+        } catch (e: Exception) { 0 } finally { r.release() }
+    }
+
+    private fun clock(s: Int) = "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+
+    /** Searches YouTube; returns the links that really fit the song (title, singer, length), best first. */
+    private fun searchMusicSources(expected: Int, strict: Boolean): List<String> {
+        val title = item.opts["title"].orEmpty()
+        val query = item.opts["query"] ?: "${item.opts["artist"]} $title"
+        val variants = ((item.opts["artist_variants"] ?: "") + "|" + (item.opts["artist"] ?: ""))
+            .split("|").map { normText(it) }.filter { it.isNotBlank() }.distinct()
+        for (text in listOf(query, "$query audio")) {
+            checkStop()
+            val r = YoutubeDLRequest("ytsearch10:$text")
+            r.addOption("--flat-playlist")
+            r.addOption("-J")
+            r.addOption("--no-warnings")
+            if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
+            val out = YoutubeDL.getInstance().execute(r, processId = item.id + "-s").out
+            val entries = JSONObject(out.substring(out.indexOf('{'))).optJSONArray("entries") ?: continue
+            val list = (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }.map { e ->
+                val u = e.optString("url").takeIf { it.startsWith("http") }
+                    ?: "https://www.youtube.com/watch?v=${e.optString("id")}"
+                val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
+                MusicMatch.Cand(u, normText(e.optString("title")), normText(channel), e.optInt("duration", 0), e.optLong("view_count", 0))
+            }
+            val ranked = MusicMatch.rank(list, titleKey(title), normText(title), variants, expected, strict)
+            if (ranked.isNotEmpty()) return ranked.map { it.url }
+        }
+        return emptyList()
     }
 
     /** Finished media files (and the description) in the work folder; the wanted extension comes first. */
@@ -280,6 +391,7 @@ class YtEngine(
         val files = workDir.listFiles()?.filter {
             it.isFile && it.length() > 0 &&
                 !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") &&
+                !it.name.endsWith(".info.json") && it.name != "source.txt" &&
                 !it.name.contains(".temp.") &&                       // ffmpeg's half-written conversion
                 !Regex("\\.f\\d+\\.\\w+$").containsMatchIn(it.name)    // unmerged video / audio pieces
         } ?: emptyList()
@@ -301,43 +413,6 @@ fun musicBasename(o: Map<String, String>): String {
         base = (o["index"] ?: "1").padStart(width, '0') + " - " + base
     }
     return base
-}
-
-private val COMPILATION_RE = Regex(
-    "\\b(mix|megamix|nonstop|non stop|full album|compilation|playlist|best of|top \\d+|greatest hits|collection|reaction|tutorial|karaoke|instrumental)\\b|گلچین|میکس|مجموعه|بهترین ها",
-    RegexOption.IGNORE_CASE
-)
-private val BAD_VERSION_RE = Regex(
-    "\\b(live|cover|remix|karaoke|reaction|slowed|reverb|nightcore|8d|concert|instrumental|sped up)\\b|ریمیکس|کارائوکه|اجرای زنده",
-    RegexOption.IGNORE_CASE
-)
-
-fun pickBestCandidate(entries: List<JSONObject>, artistVariants: List<String>, title: String, duration: Int): JSONObject? {
-    val titleTokens = normText(title).split(" ").filter { it.isNotEmpty() }.toSet()
-    val wantsVersion = BAD_VERSION_RE.containsMatchIn(normText(title))
-    var best: JSONObject? = null
-    var bestScore = Double.NEGATIVE_INFINITY
-    for (e in entries) {
-        val et = e.optString("title")
-        if (et.isEmpty() || COMPILATION_RE.containsMatchIn(et)) continue
-        val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
-        val text = normText("$et $channel")
-        val tokens = text.split(" ").toSet()
-        var score = 0.0
-        if (titleTokens.isNotEmpty()) score += 4.0 * titleTokens.count { it in tokens } / titleTokens.size
-        if (artistVariants.any { v -> v.isNotBlank() && " $text ".contains(" ${normText(v)} ") }) score += 2.0
-        val ed = e.optInt("duration", 0)
-        if (duration > 0 && ed > 0) {
-            val d = Math.abs(ed - duration)
-            score += if (d <= 3) 3.0 else if (d <= 8) 2.0 else if (d <= 20) 0.5 else -3.0
-        } else if (ed > 0) score += if (ed in 120..420) 0.5 else -1.0
-        if (!wantsVersion && BAD_VERSION_RE.containsMatchIn(normText(et))) score -= 3.0
-        if ("topic" in tokens) score += 1.5
-        if (Regex("official|رسمی", RegexOption.IGNORE_CASE).containsMatchIn(et)) score += 0.5
-        score += minOf(2.0, Math.log10(e.optLong("view_count", 0) + 1.0) / 4)
-        if (score > bestScore) { best = e; bestScore = score }
-    }
-    return best
 }
 
 /** Reads a playlist / video link -> list of entries (title may be empty for flat results). */

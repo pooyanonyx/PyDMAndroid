@@ -127,7 +127,8 @@ object Manager {
 
     data class MusicEntry(
         val artist: String, val title: String, val album: String, val year: String, val duration: Int,
-        val url: String, val index: Int, val plen: Int, val variants: List<String>
+        val url: String, val index: Int, val plen: Int, val variants: List<String>,
+        val extra: Map<String, String> = emptyMap()        // SONG_EXTRA_KEYS
     )
 
     private val lastSkipped = MutableStateFlow(0)
@@ -153,8 +154,9 @@ object Manager {
                 "duration" to e.duration.toString(), "audio_format" to p.musicFormat,
                 "index" to e.index.toString(), "plen" to e.plen.toString(),
                 "numbered" to (if (p.musicNumbered) "1" else "0"),
-                "query" to "${e.artist} ${e.title}", "artist_variants" to e.variants.joinToString("|")
-            )
+                "query" to "${e.artist} ${e.title}", "artist_variants" to e.variants.joinToString("|"),
+                "strict" to (if (p.musicStrictLength) "1" else "0")
+            ) + e.extra
             val name = musicBasename(opts) + "." + ext
             new.add(Item(kind = "music", url = if (e.url.startsWith("http")) e.url else "ytsearch:${e.artist} ${e.title}",
                 subDir = "Music" + if (p.musicArtistFolder && e.artist.isNotEmpty()) "/" + sanitizeFilename(e.artist, "music") else "",
@@ -281,6 +283,8 @@ object Manager {
         synchronized(this) {
             for (item in _items.value) {
                 if (workers.size >= limit) break
+                // YouTube / music wait while yt-dlp is being prepared or replaced
+                if (item.kind != "http" && (App.ytReady.value == "loading" || YtUpdater.busy.value)) continue
                 if (item.status == Status.QUEUED && item.id !in measuring && item.id !in workers) startWorker(item)
             }
         }
@@ -350,7 +354,11 @@ object Manager {
                         val media = r.files.firstOrNull { !it.name.endsWith(".description") } ?: r.files.first()
                         size = media.length()
                         shownName = if (item.kind == "music") musicBasename(item.opts) + "." + media.extension else media.name
-                        Storage.publish(app, media, item.subDir, shownName)
+                        if (Storage.isAudioItem(item)) {
+                            // a "sound only" fallback may arrive in an .mp4 container
+                            if (shownName.endsWith(".mp4", true)) shownName = shownName.dropLast(4) + ".m4a"
+                            Storage.publishAudio(app, media, item.subDir, shownName)
+                        } else Storage.publish(app, media, item.subDir, shownName)
                         r.files.filter { it.name.endsWith(".description") }.forEach {
                             Storage.publish(app, it, item.subDir, shownName.substringBeforeLast('.') + ".txt")
                         }
@@ -359,7 +367,7 @@ object Manager {
                     update(id) { it.copy(status = Status.COMPLETED, filename = shownName, downloaded = size, total = size, speed = 0, note = "", percent = 100, pending = "") }
                     addHistory(item.copy(filename = shownName), true, "", size)
                 } catch (e: Exception) {
-                    update(id) { it.copy(status = Status.FAILED, error = "Saving to Downloads failed: ${e.message}", speed = 0, note = "", pending = "") }
+                    update(id) { it.copy(status = Status.FAILED, error = "Saving the file failed: ${e.message}", speed = 0, note = "", pending = "") }
                     addHistory(item, false, e.message ?: "", item.downloaded)
                 }
             }
@@ -379,7 +387,7 @@ object Manager {
     }
 
     private fun addHistory(item: Item, ok: Boolean, error: String, size: Long) {
-        val rec = HistoryRec(item.filename, item.url, "Download/${Storage.ROOT}" + if (item.subDir.isNotEmpty()) "/${item.subDir}" else "",
+        val rec = HistoryRec(item.filename, item.url, Storage.folderFor(item),
             size, ok, error, System.currentTimeMillis(), item.kind, item.opts + mapOf("subDir" to item.subDir))
         _history.update { it + rec }
         Store.saveHistory(app, _history.value)
@@ -493,7 +501,8 @@ object Manager {
                 val o = rec.opts
                 val e = MusicEntry(o["artist"] ?: "", o["title"] ?: "", o["album"] ?: "", o["year"] ?: "",
                     o["duration"]?.toIntOrNull() ?: 0, if (rec.url.startsWith("http")) rec.url else "", o["index"]?.toIntOrNull() ?: 1,
-                    o["plen"]?.toIntOrNull() ?: 1, (o["artist_variants"] ?: "").split("|").filter { it.isNotEmpty() })
+                    o["plen"]?.toIntOrNull() ?: 1, (o["artist_variants"] ?: "").split("|").filter { it.isNotEmpty() },
+                    o.filterKeys { it in SONG_EXTRA_KEYS })
                 val old = prefs.musicSkipExisting
                 prefs.musicSkipExisting = false
                 addMusic(listOf(e), true)

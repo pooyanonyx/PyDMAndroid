@@ -124,7 +124,7 @@ private fun ItemCard(it: Item, onSchedule: () -> Unit) {
                 TextButton({ Manager.move(it.id, 1) }) { Text("▼") }
                 TextButton({ Manager.remove(listOf(it.id)) }) { Text("🗑 Delete") }
             }
-            if (it.status == Status.COMPLETED) Hint("Download/${Storage.ROOT}" + if (it.subDir.isNotEmpty()) "/${it.subDir}" else "")
+            if (it.status == Status.COMPLETED) Hint(Storage.folderFor(it))
         }
     }
 }
@@ -212,7 +212,7 @@ fun SettingsScreen() {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Title("Settings")
-        Hint("Changes are saved immediately and apply to later downloads. Files are saved in the Download/PyDownloadManager folder.")
+        Hint("Changes are saved immediately and apply to later downloads. Files are saved in Download/PyDownloadManager; songs and audio in Music/PyDownloadManager.")
         Field(conc, { conc = it.filter(Char::isDigit).take(2); p.maxConcurrent = (conc.toIntOrNull() ?: 3).coerceIn(1, 10) }, "Concurrent downloads (1–10)", number = true)
         Field(retries, { retries = it.filter(Char::isDigit).take(2); p.retries = (retries.toIntOrNull() ?: 3).coerceIn(0, 20) }, "Automatic retry count", number = true)
         Field(timeout, { timeout = it.filter(Char::isDigit).take(3); p.timeout = (timeout.toIntOrNull() ?: 30).coerceIn(5, 300) }, "Connection timeout (seconds)", number = true)
@@ -235,6 +235,8 @@ fun SettingsScreen() {
         }
         if (ioMsg.isNotEmpty()) Hint(ioMsg)
         HorizontalDivider()
+        YoutubeHealthSettings()
+        HorizontalDivider()
         Text("Update yt-dlp", style = MaterialTheme.typography.titleSmall)
         Hint("yt-dlp now updates itself every 12 hours and after a YouTube error, so this is only needed if you want it right now.")
         Btn("Update yt-dlp", {
@@ -242,9 +244,11 @@ fun SettingsScreen() {
             scope.launch {
                 updMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     try {
-                        val st = com.yausername.youtubedl_android.YoutubeDL.getInstance()
-                            .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.STABLE)
-                        "Result: $st"
+                        val st = ProxyUtil.withDefaultProxy(p.proxyCfg()) {
+                            com.yausername.youtubedl_android.YoutubeDL.getInstance()
+                                .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.STABLE)
+                        }
+                        "Result: $st".also { YtUpdater.readVersion() }
                     } catch (e: Throwable) { "Failed: ${e.message}" }
                 }
             }
@@ -255,9 +259,11 @@ fun SettingsScreen() {
             scope.launch {
                 updMsg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     try {
-                        val st = com.yausername.youtubedl_android.YoutubeDL.getInstance()
-                            .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.NIGHTLY)
-                        "Result: $st"
+                        val st = ProxyUtil.withDefaultProxy(p.proxyCfg()) {
+                            com.yausername.youtubedl_android.YoutubeDL.getInstance()
+                                .updateYoutubeDL(ctx, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.NIGHTLY)
+                        }
+                        "Result: $st".also { YtUpdater.readVersion() }
                     } catch (e: Throwable) { "Failed: ${e.message}" }
                 }
             }

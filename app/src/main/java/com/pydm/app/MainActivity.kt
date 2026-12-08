@@ -87,6 +87,7 @@ private fun Root(sharedText: String) {
                 Text("PyDownloadManager", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                 TextButton(onClick = { settings = !settings }) { Text(if (settings) "✕ Close" else "⚙ Settings") }
             }
+            HealthBanner()
             Box(Modifier.weight(1f)) {
                 // Add / YouTube / Music stay composed while hidden, so searches, lists and typed text
                 // survive switching tabs (a hidden pane is simply not measured, drawn or touched).

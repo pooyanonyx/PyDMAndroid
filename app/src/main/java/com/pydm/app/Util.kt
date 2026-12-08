@@ -36,6 +36,15 @@ fun sanitizeFilename(name: String, fallback: String = "download"): String {
         val ext = n.substringAfterLast('.', "")
         n = if (ext.isNotEmpty() && ext.length <= 6) n.take(150 - ext.length - 1) + "." + ext else n.take(150)
     }
+    // the file system limit is 255 BYTES, and a Persian letter takes two
+    if (n.toByteArray(Charsets.UTF_8).size > 200) {
+        val ext = n.substringAfterLast('.', "")
+        val suffix = if (n.contains('.') && ext.length <= 6) ".$ext" else ""
+        var stem = n.removeSuffix(suffix)
+        while (stem.isNotEmpty() && (stem + suffix).toByteArray(Charsets.UTF_8).size > 200) stem = stem.dropLast(1)
+        if (stem.isNotEmpty() && stem.last().isHighSurrogate()) stem = stem.dropLast(1)
+        n = stem.trim() + suffix
+    }
     return n
 }
 

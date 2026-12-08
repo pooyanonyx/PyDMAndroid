@@ -32,12 +32,14 @@ data class Song(
     val popularity: Int,
     val sources: List<String>,
     val url: String,
-    val variant: Boolean
+    val variant: Boolean,
+    val extra: Map<String, String> = emptyMap()
 )
 
 private class RawSong(
     val source: String, val title: String, val album: String, val year: String,
-    val duration: Int, val metric: Double, val url: String
+    val duration: Int, val metric: Double, val url: String,
+    val extra: Map<String, String> = emptyMap()
 )
 
 class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
@@ -136,7 +138,8 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
                             for (i in 0 until tr.length()) {
                                 val t = tr.getJSONObject(i)
                                 if (t.optJSONObject("artist")?.optString("id") != g.deezerId) continue
-                                t.put("album", JSONObject().put("title", al.optString("title")))
+                                t.put("album", JSONObject().put("title", al.optString("title"))
+                                    .put("id", al.optString("id")).put("cover_xl", al.optString("cover_xl")))
                                 deezerSong(t, year)?.let { list.add(it) }
                             }
                         } catch (_: Exception) { }
@@ -153,7 +156,10 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
                     val t = res.getJSONObject(i)
                     if (t.optString("wrapperType") != "track" || t.optString("trackName").isEmpty()) continue
                     list.add(RawSong("iTunes", t.optString("trackName"), t.optString("collectionName"),
-                        t.optString("releaseDate").take(4), t.optInt("trackTimeMillis") / 1000, -i.toDouble(), ""))
+                        t.optString("releaseDate").take(4), t.optInt("trackTimeMillis") / 1000, -i.toDouble(), "",
+                        nonEmpty("cover" to itunesCover(t.optString("artworkUrl100")), "track_no" to t.optString("trackNumber"),
+                            "track_total" to t.optString("trackCount"), "disc_no" to t.optString("discNumber"),
+                            "genre" to t.optString("primaryGenreName"), "album_artist" to t.optString("collectionArtistName"))))
                 }
                 log("iTunes: ${list.size} songs")
             } catch (e: Exception) { log("iTunes failed: ${e.message}") }
@@ -170,9 +176,16 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
     private fun deezerSong(t: JSONObject, year: String): RawSong? {
         val title = t.optString("title")
         if (title.isEmpty()) return null
-        return RawSong("Deezer", title, t.optJSONObject("album")?.optString("title") ?: "", year,
-            t.optInt("duration"), t.optDouble("rank", 0.0), "")
+        val al = t.optJSONObject("album")
+        return RawSong("Deezer", title, al?.optString("title") ?: "", year,
+            t.optInt("duration"), t.optDouble("rank", 0.0), "",
+            nonEmpty("dz_track" to t.optString("id"), "dz_album" to (al?.optString("id") ?: ""),
+                "cover" to (al?.optString("cover_xl") ?: ""), "track_no" to t.optString("track_position"),
+                "disc_no" to t.optString("disk_number")))
     }
+
+    private fun nonEmpty(vararg pairs: Pair<String, String>) =
+        pairs.filter { it.second.isNotBlank() && it.second != "null" }.toMap()
 
     private fun youtubeSongs(name: String, log: (String) -> Unit): List<RawSong> {
         val out = ArrayList<RawSong>()
@@ -195,7 +208,7 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
                 val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
                 if (!normText("$title $channel").contains(normText(name))) continue
                 out.add(RawSong("YouTube", cleanTitle(title, name), "", "", dur, e.optDouble("view_count", 0.0),
-                    "https://www.youtube.com/watch?v=$id"))
+                    "https://www.youtube.com/watch?v=$id", nonEmpty("yt_duration" to if (dur > 0) dur.toString() else "")))
             }
         }
         log("YouTube: ${out.size} songs")
@@ -215,6 +228,7 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
         class Acc(var title: String, var album: String, var year: String, var duration: Int, var url: String) {
             val pcts = HashMap<String, Double>()
             val sources = ArrayList<String>()
+            val extra = HashMap<String, String>()
         }
         val index = LinkedHashMap<String, Acc>()
         for (source in listOf("Deezer", "iTunes", "YouTube")) {
@@ -236,6 +250,10 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
                 acc.pcts[source] = maxOf(pct, acc.pcts[source] ?: 0.0)
                 if (source !in acc.sources) acc.sources.add(source)
                 if (acc.album.isEmpty()) acc.album = t.album
+                // cover, track number … must belong to the album that is written, never to another one
+                val sameAlbum = t.album.isNotEmpty() && normText(t.album) == normText(acc.album)
+                if (sameAlbum) t.extra.forEach { (k, v) -> if (k != "yt_duration") acc.extra.putIfAbsent(k, v) }
+                if (acc.url.isEmpty() || acc.url == t.url) t.extra["yt_duration"]?.let { acc.extra["yt_duration"] = it }
                 if (acc.duration == 0) acc.duration = t.duration
                 if (t.year.isNotEmpty() && (acc.year.isEmpty() || t.year < acc.year)) acc.year = t.year
                 if (acc.url.isEmpty()) acc.url = t.url
@@ -244,7 +262,7 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
         return index.values.map { a ->
             val score = (a.pcts.values.maxOrNull() ?: 0.0) + 0.15 * (a.sources.size - 1)
             Song(a.title, artist, a.album, a.year, a.duration,
-                maxOf(1, minOf(100, Math.round(100 * score / 1.3).toInt())), a.sources.toList(), a.url, isDistinctVersion(a.title))
+                maxOf(1, minOf(100, Math.round(100 * score / 1.3).toInt())), a.sources.toList(), a.url, isDistinctVersion(a.title), a.extra.toMap())
         }.sortedWith(compareBy({ -it.popularity }, { it.title }))
     }
 }
