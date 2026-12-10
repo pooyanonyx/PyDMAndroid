@@ -28,6 +28,19 @@ jobs:
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
+      # Lint only reports; a lint warning must never stop the APK from being built
+      - name: Lint (report only)
+        continue-on-error: true
+        run: gradle lintDebug --stacktrace
+
+      - name: Keep the lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
       - name: Name the APK
         run: |
           NAME="PyDownloadManager-${GITHUB_REF_NAME//\//-}.apk"

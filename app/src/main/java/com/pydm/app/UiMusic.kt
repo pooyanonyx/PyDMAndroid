@@ -155,13 +155,13 @@ fun MusicScreen(goQueue: () -> Unit) {
                 Btn("Download all shown", { queue(visible) })
             }
             Drop("Format:", listOf("mp3_128" to "MP3 128", "mp3_192" to "MP3 192", "mp3_256" to "MP3 256", "mp3_320" to "MP3 320", "m4a" to "M4A original"), format) { format = it; prefs.musicFormat = it }
-            CheckRow("Only the exact length (rejects live / cover / wrong versions)", strictLength) { strictLength = it; prefs.musicStrictLength = it }
+            CheckRow("Original version only (no live / cover / remix; another length of the same song is fine)", strictLength) { strictLength = it; prefs.musicStrictLength = it }
             CheckRow("Separate folder per artist", artistFolder) { artistFolder = it }
             CheckRow("Number files by popularity (01, 02…)", numbered) { numbered = it }
             CheckRow("Skip songs already downloaded / in the queue", skipExisting) { skipExisting = it }
             CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
             SchedulePicker(sched)
-            Hint("Songs are saved in Music/PyDownloadManager with name, artist, album and cover. For personal use only, with music you have the right to copy.")
+            Hint("Songs are saved in Download/PyDMAndroid/Music with name, artist, album and cover. For personal use only, with music you have the right to copy.")
         } else if (current?.youtubeOnly == false || groups.isNotEmpty()) {
             Hint("Select an artist to see its songs.")
         }

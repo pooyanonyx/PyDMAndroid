@@ -212,7 +212,7 @@ fun SettingsScreen() {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Title("Settings")
-        Hint("Changes are saved immediately and apply to later downloads. Files are saved in Download/PyDownloadManager; songs and audio in Music/PyDownloadManager.")
+        Hint("Changes are saved immediately and apply to later downloads. Files are saved in Download/PyDMAndroid: YouTube (video and audio) in YouTube, songs in Music.")
         Field(conc, { conc = it.filter(Char::isDigit).take(2); p.maxConcurrent = (conc.toIntOrNull() ?: 3).coerceIn(1, 10) }, "Concurrent downloads (1–10)", number = true)
         Field(retries, { retries = it.filter(Char::isDigit).take(2); p.retries = (retries.toIntOrNull() ?: 3).coerceIn(0, 20) }, "Automatic retry count", number = true)
         Field(timeout, { timeout = it.filter(Char::isDigit).take(3); p.timeout = (timeout.toIntOrNull() ?: 30).coerceIn(5, 300) }, "Connection timeout (seconds)", number = true)

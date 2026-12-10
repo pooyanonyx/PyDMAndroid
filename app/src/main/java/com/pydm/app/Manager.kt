@@ -312,6 +312,7 @@ object Manager {
             }
             override fun onPercent(percent: Int, speed: Long) = update(id) { it.copy(percent = percent, status = Status.DOWNLOADING) }
             override fun onNote(text: String) = update(id) { it.copy(note = text) }
+            override fun onOpts(changes: Map<String, String>) = update(id) { it.copy(opts = it.opts + changes) }
         }
         val engine: Stoppable
         val runner: () -> EngineResult
@@ -348,19 +349,18 @@ object Manager {
                     if (item.kind == "http") {
                         val f = File(work, r.message)
                         size = f.length()
-                        Storage.publish(app, f, item.subDir, f.name)
+                        Storage.publish(app, f, Storage.folderFor(item), f.name)
                         shownName = f.name
                     } else {
                         val media = r.files.firstOrNull { !it.name.endsWith(".description") } ?: r.files.first()
                         size = media.length()
                         shownName = if (item.kind == "music") musicBasename(item.opts) + "." + media.extension else media.name
-                        if (Storage.isAudioItem(item)) {
-                            // a "sound only" fallback may arrive in an .mp4 container
-                            if (shownName.endsWith(".mp4", true)) shownName = shownName.dropLast(4) + ".m4a"
-                            Storage.publishAudio(app, media, item.subDir, shownName)
-                        } else Storage.publish(app, media, item.subDir, shownName)
+                        // a "sound only" fallback may arrive in an .mp4 container
+                        if (Storage.isAudioItem(item) && shownName.endsWith(".mp4", true)) shownName = shownName.dropLast(4) + ".m4a"
+                        val folder = Storage.folderFor(item)
+                        Storage.publish(app, media, folder, shownName)
                         r.files.filter { it.name.endsWith(".description") }.forEach {
-                            Storage.publish(app, it, item.subDir, shownName.substringBeforeLast('.') + ".txt")
+                            Storage.publish(app, it, folder, shownName.substringBeforeLast('.') + ".txt")
                         }
                     }
                     work.deleteRecursively()

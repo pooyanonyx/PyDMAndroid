@@ -271,52 +271,78 @@ class YtEngine(
         throw last ?: RuntimeException("video download failed")
     }
 
+    /** A YouTube video that may be the song: its link, whether its length agrees with the catalogue, its length. */
+    private class Source(val url: String, val exact: Boolean, val length: Int)
+
     private fun downloadMusic(): List<File> {
         val fmt = item.opts["audio_format"] ?: "mp3_192"
         val base = musicBasename(item.opts)
         val template = File(workDir, base.replace("%", "%%") + ".%(ext)s").absolutePath
         val expected = item.opts["duration"]?.toIntOrNull() ?: 0
-        val strict = item.opts["strict"] != "0"
+        val originalOnly = item.opts["strict"] != "0"
         cb.onStarted(item.filename, 0)
 
-        // the link from the song list first - but only if its length agrees with the catalogue
         val direct = item.url.takeIf { it.startsWith("http") }
-            ?.takeIf { !strict || MusicMatch.durationOk(expected, item.opts["yt_duration"]?.toIntOrNull() ?: 0) }
+        val directLen = item.opts["yt_duration"]?.toIntOrNull() ?: 0
+        val queue = ArrayList<Source>()
+        // a half-finished download continues with the SAME video
+        item.opts["pick_url"]?.takeIf { it.startsWith("http") }
+            ?.let { queue.add(Source(it, true, item.opts["pick_len"]?.toIntOrNull() ?: 0)) }
+        // the link of the song list, when its length agrees with the catalogue
+        if (direct != null && MusicMatch.durationOk(expected, directLen) && queue.none { it.url == direct })
+            queue.add(Source(direct, true, directLen))
         val tried = HashSet<String>()
-        var searched: List<String>? = null
-        var problem = "no matching YouTube result for this song"
-        while (tried.size < 4) {
+        var searched = false
+        var problem = "no matching YouTube video was found for this song"
+        while (tried.size < 5) {
             checkStop()
-            val source = if (direct != null && direct !in tried) direct else {
-                if (searched == null) { cb.onNote("Searching…"); searched = searchMusicSources(expected, strict) }
-                searched!!.firstOrNull { it !in tried } ?: break
+            if (queue.isEmpty()) {
+                if (searched) break
+                searched = true
+                cb.onNote("Searching…")
+                queue.addAll(searchMusicSources(expected, originalOnly).filter { it.url !in tried })
+                // the song list's own link has another length than the catalogue: still the song, last resort
+                if (direct != null && direct !in tried && queue.none { it.url == direct }) queue.add(Source(direct, false, directLen))
+                if (queue.isEmpty()) break
             }
-            tried.add(source)
-            useSource(source)
+            val src = queue.removeAt(0)
+            if (!tried.add(src.url)) continue
+            useSource(src.url)
+            cb.onOpts(mapOf("pick_url" to src.url, "pick_len" to src.length.toString()))
             cb.onNote("")
             val files = try {
-                downloadAudio(source, template, fmt, description = false, info = false)
+                downloadAudio(src.url, template, fmt, description = false, info = false)
             } catch (s: StopDownload) {
                 throw s
             } catch (e: Throwable) {
                 val msg = e.message ?: e.toString()
                 if (stopReason.isNotEmpty() || !isPermanentError(msg)) throw e
                 problem = msg.lines().lastOrNull { it.contains("ERROR", true) } ?: msg.take(150)
+                cb.onOpts(mapOf("pick_url" to ""))
                 continue                                  // this upload is gone: try the next one
             }
             val actual = secondsOf(files.first())
-            if (strict && !MusicMatch.durationOk(expected, actual)) {
-                problem = "wrong length (${clock(actual)} instead of ${clock(expected)})"
-                Manager.log("${item.filename}: rejected $source, $problem")
+            // the file must be as long as the video said, otherwise the download was cut short
+            if (src.length > 0 && actual > 0 && !MusicMatch.durationOk(src.length, actual)) {
+                problem = "incomplete download (${clock(actual)} instead of ${clock(src.length)})"
+                Manager.log("${item.filename}: ${src.url} - $problem")
                 workDir.listFiles()?.forEach { it.delete() }
+                cb.onOpts(mapOf("pick_url" to ""))
                 continue
             }
-            tagSong(files.first(), source)
+            val real = if (actual > 0) actual else src.length
+            if (expected > 0 && real > 0 && !MusicMatch.durationOk(expected, real)) {
+                // the same song, only another length (video intro / outro, radio edit …):
+                // what was found replaces the catalogue length, there is nothing to reject
+                Manager.log("${item.filename}: using the version found on YouTube (${clock(real)} instead of ${clock(expected)})")
+                cb.onOpts(mapOf("duration" to real.toString()))
+            }
+            tagSong(files.first(), src.url)
             return files
         }
         // "video unavailable" = permanent: retrying the same search would not help
         throw RuntimeException("ERROR: video unavailable for this song: $problem" +
-            if (strict) ". Turn off \"Only the exact length\" to accept other versions." else "")
+            if (originalOnly) ". Live / cover / remix versions are skipped; turn off \"Original version only\" to allow them." else "")
     }
 
     /** A partial file of another upload must never be continued. */
@@ -359,31 +385,62 @@ class YtEngine(
 
     private fun clock(s: Int) = "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 
-    /** Searches YouTube; returns the links that really fit the song (title, singer, length), best first. */
-    private fun searchMusicSources(expected: Int, strict: Boolean): List<String> {
-        val title = item.opts["title"].orEmpty()
-        val query = item.opts["query"] ?: "${item.opts["artist"]} $title"
-        val variants = ((item.opts["artist_variants"] ?: "") + "|" + (item.opts["artist"] ?: ""))
-            .split("|").map { normText(it) }.filter { it.isNotBlank() }.distinct()
-        for (text in listOf(query, "$query audio")) {
-            checkStop()
-            val r = YoutubeDLRequest("ytsearch10:$text")
-            r.addOption("--flat-playlist")
-            r.addOption("-J")
-            r.addOption("--no-warnings")
-            if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
-            val out = YoutubeDL.getInstance().execute(r, processId = item.id + "-s").out
-            val entries = JSONObject(out.substring(out.indexOf('{'))).optJSONArray("entries") ?: continue
-            val list = (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }.map { e ->
-                val u = e.optString("url").takeIf { it.startsWith("http") }
-                    ?: "https://www.youtube.com/watch?v=${e.optString("id")}"
-                val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
-                MusicMatch.Cand(u, normText(e.optString("title")), normText(channel), e.optInt("duration", 0), e.optLong("view_count", 0))
-            }
-            val ranked = MusicMatch.rank(list, titleKey(title), normText(title), variants, expected, strict)
-            if (ranked.isNotEmpty()) return ranked.map { it.url }
+    /** One flat YouTube search. */
+    private fun flatSearch(text: String): List<MusicMatch.Cand> {
+        val r = YoutubeDLRequest("ytsearch10:$text")
+        r.addOption("--flat-playlist")
+        r.addOption("-J")
+        r.addOption("--no-warnings")
+        if (cfg.proxy.isNotBlank()) r.addOption("--proxy", cfg.proxy.trim())
+        val out = YoutubeDL.getInstance().execute(r, processId = item.id + "-s").out
+        val entries = JSONObject(out.substring(out.indexOf('{'))).optJSONArray("entries") ?: return emptyList()
+        return (0 until entries.length()).mapNotNull { entries.optJSONObject(it) }.map { e ->
+            val u = e.optString("url").takeIf { it.startsWith("http") }
+                ?: "https://www.youtube.com/watch?v=${e.optString("id")}"
+            val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
+            MusicMatch.Cand(u, normText(e.optString("title")), normText(channel), e.optInt("duration", 0), e.optLong("view_count", 0))
         }
-        return emptyList()
+    }
+
+    /**
+     * Searches YouTube with several different questions (singer + title, "official audio", the auto-generated
+     * "Topic" channel, album name, every spelling of the singer) and judges all answers together.
+     * Returns the videos that really are the song: the ones of the right length first, then the same song
+     * with another length.
+     */
+    private fun searchMusicSources(expected: Int, originalOnly: Boolean): List<Source> {
+        val title = item.opts["title"].orEmpty()
+        val artist = item.opts["artist"].orEmpty()
+        val album = item.opts["album"].orEmpty()
+        val names = ((item.opts["artist_variants"] ?: "") + "|" + artist).split("|")
+            .map { it.trim() }.filter { it.isNotBlank() }.distinctBy { normText(it) }
+        val queries = LinkedHashSet<String>()
+        queries.add("$artist $title")
+        queries.add("$artist $title official audio")
+        queries.add("$title $artist topic")
+        if (album.isNotBlank()) queries.add("$artist $title $album")
+        names.filter { normText(it) != normText(artist) }.forEach { queries.add("$it $title") }
+
+        val seen = LinkedHashMap<String, MusicMatch.Cand>()
+        var picks = emptyList<MusicMatch.Pick>()
+        var failure: Throwable? = null
+        for (text in queries.map { it.trim() }.distinct().take(5)) {
+            checkStop()
+            try {
+                flatSearch(text).forEach { seen.putIfAbsent(it.url, it) }
+            } catch (e: StopDownload) {
+                throw e
+            } catch (e: Throwable) {
+                failure = e
+                continue
+            }
+            picks = MusicMatch.rank(ArrayList(seen.values), titleKey(title), normText(title),
+                names.map { normText(it) }, expected, originalOnly)
+            val best = picks.firstOrNull()
+            if (best != null && best.exact && best.score >= 8.5) break   // title, singer and length all agree
+        }
+        if (picks.isEmpty() && seen.isEmpty() && failure != null) throw failure   // no answer at all: a network problem
+        return picks.map { Source(it.cand.url, it.exact, it.cand.duration) }
     }
 
     /** Finished media files (and the description) in the work folder; the wanted extension comes first. */

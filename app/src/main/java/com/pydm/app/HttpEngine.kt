@@ -28,6 +28,8 @@ interface EngineCallbacks {
     fun onProgress(done: Long, total: Long, speed: Long)
     fun onPercent(percent: Int, speed: Long)
     fun onNote(text: String)
+    /** The engine learned something about the item that must be kept (the real length of a song, the chosen video). */
+    fun onOpts(changes: Map<String, String>) {}
 }
 
 /** Result of an engine: outcome is completed | paused | cancelled | failed. */

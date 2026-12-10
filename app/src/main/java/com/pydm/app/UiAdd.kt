@@ -30,7 +30,7 @@ fun AddScreen(sharedText: String, goQueue: () -> Unit) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Direct link") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Batch (variables)") })
         }
-        Field(folder, { folder = it }, "Subfolder in Download/PyDownloadManager (optional)")
+        Field(folder, { folder = it }, "Subfolder in Download/PyDMAndroid (optional)")
         CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
         SchedulePicker(sched)
 

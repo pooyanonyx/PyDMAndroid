@@ -18,7 +18,7 @@ data class Item(
     val id: String = UUID.randomUUID().toString(),
     val kind: String,
     val url: String,
-    val subDir: String = "",          // folder inside Download/PyDownloadManager
+    val subDir: String = "",          // folder inside Download/PyDMAndroid/<YouTube|Music>
     val filename: String,
     val autoName: Boolean = true,
     val status: Status = Status.QUEUED,
