@@ -349,7 +349,7 @@ object Manager {
                     if (item.kind == "http") {
                         val f = File(work, r.message)
                         size = f.length()
-                        Storage.publish(app, f, Storage.folderFor(item), f.name)
+                        Storage.publish(app, f, item, f.name)
                         shownName = f.name
                     } else {
                         val media = r.files.firstOrNull { !it.name.endsWith(".description") } ?: r.files.first()
@@ -357,10 +357,9 @@ object Manager {
                         shownName = if (item.kind == "music") musicBasename(item.opts) + "." + media.extension else media.name
                         // a "sound only" fallback may arrive in an .mp4 container
                         if (Storage.isAudioItem(item) && shownName.endsWith(".mp4", true)) shownName = shownName.dropLast(4) + ".m4a"
-                        val folder = Storage.folderFor(item)
-                        Storage.publish(app, media, folder, shownName)
+                        Storage.publish(app, media, item, shownName)
                         r.files.filter { it.name.endsWith(".description") }.forEach {
-                            Storage.publish(app, it, folder, shownName.substringBeforeLast('.') + ".txt")
+                            Storage.publish(app, it, item, shownName.substringBeforeLast('.') + ".txt")
                         }
                     }
                     work.deleteRecursively()

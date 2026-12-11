@@ -33,8 +33,15 @@ data class Song(
     val sources: List<String>,
     val url: String,
     val variant: Boolean,
-    val extra: Map<String, String> = emptyMap()
+    val extra: Map<String, String> = emptyMap(),
+    val hitScore: Int = 0            // 0-100, only set by the Hits page
 )
+
+/** Options of the Hits page. [threshold]: share of the artist's biggest song a hit must reach (0.4 / 0.2 / 0.1). */
+data class HitOptions(val perArtist: Int, val threshold: Double, val useYoutube: Boolean)
+
+/** The famous songs of one artist; [artist] is the catalogue entry the typed [query] was matched to. */
+data class HitResult(val query: String, val artist: ArtistGroup, val hits: List<Song>, val total: Int)
 
 private class RawSong(
     val source: String, val title: String, val album: String, val year: String,
@@ -171,6 +178,179 @@ class MusicApi(private val proxyCfg: ProxyCfg = ProxyCfg()) {
         val songs = mergeSongs(raw, g.name)
         log("Total: ${songs.size} unique songs")
         return songs
+    }
+
+    // ---- hits: only the famous songs that really belong to the artist ----
+    /** Picks the catalogue artist for a typed name (any spelling); a YouTube-only entry when none fits. */
+    private fun resolveHitArtist(name: String, variants: List<String>, log: (String) -> Unit): ArtistGroup {
+        val gid = IranianArtists.groupOf(name)
+        val found = ArrayList<ArtistGroup>()
+        for (v in variants.take(3)) {
+            try { found.addAll(searchArtists(v, log).filter { !it.youtubeOnly }) } catch (e: Exception) { log("Search failed: ${e.message}") }
+        }
+        fun rel(g: ArtistGroup): Double {
+            if (gid != null && IranianArtists.groupOf(g.name) == gid) return 1.0
+            return variants.maxOfOrNull { relevance(it, g.name) } ?: 0.0
+        }
+        val best = found.map { it.copy(relevance = rel(it)) }
+            .filter { it.relevance >= 0.6 }
+            .maxByOrNull { it.relevance + minOf(0.4, Math.log10(it.fans + 1.0) / 20) }
+        if (best == null) return ArtistGroup(name, listOf("YouTube"), youtubeOnly = true)
+        // the same artist may be known by Deezer and by iTunes under different spellings: join the ids
+        val sameDeezer = found.firstOrNull { it.deezerId.isNotEmpty() && rel(it) >= 0.85 }
+        val sameItunes = found.firstOrNull { it.itunesId.isNotEmpty() && rel(it) >= 0.85 }
+        return best.copy(
+            deezerId = best.deezerId.ifEmpty { sameDeezer?.deezerId ?: "" },
+            itunesId = best.itunesId.ifEmpty { sameItunes?.itunesId ?: "" }
+        )
+    }
+
+    /** The hits of one artist typed by the user (any spelling). Never throws for a single failing source. */
+    fun hitsFor(typed: String, opt: HitOptions, log: (String) -> Unit): HitResult {
+        val variants = IranianArtists.variants(typed)
+        val say = { m: String -> log("[$typed] $m") }
+        val g = resolveHitArtist(typed, variants, say)
+        say("-> ${g.name}" + if (g.youtubeOnly) "  (YouTube only)" else "")
+        val allNames = (variants + g.name).distinct()
+        val raw = HashMap<String, MutableList<RawSong>>()
+        if (g.deezerId.isNotEmpty()) {
+            val list = raw.getOrPut("Deezer") { ArrayList() }
+            try {
+                val top = getJson("https://api.deezer.com/artist/${g.deezerId}/top?limit=100").optJSONArray("data") ?: JSONArray()
+                for (i in 0 until top.length()) {
+                    val t = top.getJSONObject(i)
+                    if (t.optJSONObject("artist")?.optString("id") != g.deezerId) continue   // songs of other singers
+                    deezerSong(t, "")?.let { list.add(it) }
+                }
+                val artistQuery = "artist:\"" + g.name.replace('"', ' ') + "\""
+                val found = getJson("https://api.deezer.com/search?q=${q(artistQuery)}&limit=100&order=RANKING")
+                    .optJSONArray("data") ?: JSONArray()
+                for (i in 0 until found.length()) {
+                    val t = found.getJSONObject(i)
+                    if (t.optJSONObject("artist")?.optString("id") != g.deezerId) continue
+                    deezerSong(t, "")?.let { list.add(it) }
+                }
+                say("Deezer: ${list.size} popular tracks")
+            } catch (e: Exception) { say("Deezer failed: ${e.message}") }
+        }
+        if (g.itunesId.isNotEmpty()) {
+            val list = raw.getOrPut("iTunes") { ArrayList() }
+            try {
+                val res = getJson("https://itunes.apple.com/lookup?id=${g.itunesId}&entity=song&limit=200&country=US").optJSONArray("results") ?: JSONArray()
+                for (i in 0 until res.length()) {
+                    val t = res.getJSONObject(i)
+                    if (t.optString("wrapperType") != "track" || t.optString("trackName").isEmpty()) continue
+                    list.add(RawSong("iTunes", t.optString("trackName"), t.optString("collectionName"),
+                        t.optString("releaseDate").take(4), t.optInt("trackTimeMillis") / 1000, 0.0, "",
+                        nonEmpty("cover" to itunesCover(t.optString("artworkUrl100")), "track_no" to t.optString("trackNumber"),
+                            "track_total" to t.optString("trackCount"), "disc_no" to t.optString("discNumber"),
+                            "genre" to t.optString("primaryGenreName"), "album_artist" to t.optString("collectionArtistName"))))
+                }
+            } catch (e: Exception) { say("iTunes failed: ${e.message}") }
+        }
+        if (opt.useYoutube || raw["Deezer"].isNullOrEmpty()) {
+            try { raw["YouTube"] = youtubeHitSongs(allNames, say).toMutableList() } catch (e: Exception) { say("YouTube failed: ${e.message}") }
+        }
+        return pickHits(typed, g, raw, opt, say)
+    }
+
+    /** YouTube search where a video counts ONLY when its title or channel names the artist. */
+    private fun youtubeHitSongs(names: List<String>, log: (String) -> Unit): List<RawSong> {
+        val keys = names.map { normText(it) }.filter { it.isNotEmpty() }
+        val searchNames = ArrayList<String>()
+        names.firstOrNull()?.let { searchNames.add(it) }
+        names.firstOrNull { hasPersian(it) != hasPersian(names[0]) }?.let { searchNames.add(it) }
+        val queries = ArrayList<Pair<String, Int>>()
+        for (n in searchNames) {
+            queries.add(n to 50); queries.add("$n official audio" to 30)
+            if (hasPersian(n)) queries.add("$n آهنگ" to 30)
+        }
+        val compilation = Regex("\\b(mix|megamix|nonstop|non stop|full album|compilation|playlist|best of|top \\d+|greatest hits|collection|reaction|tutorial|karaoke|instrumental)\\b|گلچین|میکس|مجموعه|بهترین ها", RegexOption.IGNORE_CASE)
+        val out = ArrayList<RawSong>()
+        val seen = HashSet<String>()
+        for ((qtext, n) in queries) {
+            log("YouTube: searching '$qtext'…")
+            val r = YoutubeDLRequest("ytsearch$n:$qtext")
+            r.addOption("--flat-playlist"); r.addOption("-J"); r.addOption("--no-warnings")
+            if (proxy.isNotBlank()) r.addOption("--proxy", proxy.trim())
+            val text = YoutubeDL.getInstance().execute(r).out
+            val arr = JSONObject(text.substring(text.indexOf('{'))).optJSONArray("entries") ?: continue
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                val id = e.optString("id")
+                val title = e.optString("title")
+                val dur = e.optInt("duration")
+                if (id.length != 11 || title.isEmpty() || !seen.add(id)) continue
+                if (dur != 0 && dur !in 60..720) continue
+                if (compilation.containsMatchIn(title)) continue
+                val channel = e.optString("channel").ifEmpty { e.optString("uploader") }
+                val hay = " " + normText("$title $channel") + " "
+                if (keys.none { hay.contains(" $it ") }) continue      // not named: not this artist's video
+                val shown = names.firstOrNull { normText(it) in keys } ?: names[0]
+                out.add(RawSong("YouTube", cleanTitle(title, shown), "", "", dur, e.optDouble("view_count", 0.0),
+                    "https://www.youtube.com/watch?v=$id", nonEmpty("yt_duration" to if (dur > 0) dur.toString() else "")))
+            }
+        }
+        log("YouTube: ${out.size} songs")
+        return out
+    }
+
+    /**
+     * Hit = a song listened to a lot COMPARED WITH THE ARTIST'S OWN BEST SONG, by real numbers
+     * (Deezer rank, YouTube views). Score 0-100 = the mean of the song's shares of the best song in each
+     * source it has, +5 for every extra source that knows it.
+     */
+    private fun pickHits(typed: String, g: ArtistGroup, raw: Map<String, List<RawSong>>, opt: HitOptions, log: (String) -> Unit): HitResult {
+        class Acc(var title: String, var album: String, var year: String, var duration: Int, var url: String, val persian: Boolean) {
+            val metrics = HashMap<String, Double>()
+            val sources = LinkedHashSet<String>()
+            val extra = HashMap<String, String>()
+            var variant = false
+        }
+        val accs = ArrayList<Acc>()
+        val index = HashMap<String, Acc>()
+        for (source in listOf("Deezer", "iTunes", "YouTube")) {
+            for (t in (raw[source] ?: continue).sortedByDescending { it.metric }) {
+                val key = titleKey(t.title) + "|" + isDistinctVersion(t.title)
+                if (key.startsWith("|")) continue
+                // the same recording written in the other script (Persian / Latin) with the same length
+                val found: Acc? = index[key] ?: accs.firstOrNull { o ->
+                    o.persian != hasPersian(t.title) && o.duration > 0 && t.duration > 0 &&
+                        Math.abs(o.duration - t.duration) <= 4 && o.variant == isDistinctVersion(t.title)
+                }
+                val a: Acc = found ?: Acc(t.title, t.album, t.year, t.duration, t.url, hasPersian(t.title)).also {
+                    it.variant = isDistinctVersion(t.title)
+                    accs.add(it)
+                }
+                index[key] = a
+                if (t.metric > 0) a.metrics[source] = maxOf(t.metric, a.metrics[source] ?: 0.0)
+                a.sources.add(source)
+                if (a.album.isEmpty()) a.album = t.album
+                val sameAlbum = t.album.isNotEmpty() && normText(t.album) == normText(a.album)
+                if (sameAlbum) t.extra.forEach { (k, v) -> if (k != "yt_duration") a.extra.putIfAbsent(k, v) }
+                if (a.url.isEmpty() || a.url == t.url) t.extra["yt_duration"]?.let { a.extra["yt_duration"] = it }
+                if (a.duration == 0) a.duration = t.duration
+                if (t.year.isNotEmpty() && (a.year.isEmpty() || t.year < a.year)) a.year = t.year
+                if (a.url.isEmpty()) a.url = t.url
+            }
+        }
+        val pool = accs.filter { !it.variant }.ifEmpty { accs }
+        val best = HashMap<String, Double>()
+        for (src in listOf("Deezer", "YouTube")) best[src] = pool.maxOfOrNull { it.metrics[src] ?: 0.0 } ?: 0.0
+        val scored = pool.map { a ->
+            val ratios = listOf("Deezer", "YouTube").filter { (best[it] ?: 0.0) > 0 && (a.metrics[it] ?: 0.0) > 0 }
+                .map { a.metrics[it]!! / best[it]!! }
+            val score = minOf(1.0, (if (ratios.isEmpty()) 0.0 else ratios.average()) + 0.05 * (a.sources.size - 1))
+            a to Math.round(score * 100).toInt()
+        }.sortedWith(compareBy({ -it.second }, { it.first.title }))
+        var chosen = scored.filter { it.second >= opt.threshold * 100 }.take(opt.perArtist)
+        val floor = minOf(3, opt.perArtist)
+        if (chosen.size < floor) chosen = scored.filter { it.second > 0 }.take(floor)
+        val hits = chosen.map { (a, score) ->
+            Song(a.title, g.name, a.album, a.year, a.duration, score, a.sources.toList(), a.url, a.variant, a.extra.toMap(), hitScore = score)
+        }
+        log("${hits.size} hit(s) out of ${pool.size} song(s)")
+        return HitResult(typed, g, hits, pool.size)
     }
 
     private fun deezerSong(t: JSONObject, year: String): RawSong? {

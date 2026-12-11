@@ -10,14 +10,38 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** The Music tab has two modes: "By artist" (every song of one artist) and "Hits ★" (only the famous songs of many artists). */
 @Composable
 fun MusicScreen(goQueue: () -> Unit) {
+    var mode by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn("By artist", { mode = 0 }, primary = mode == 0)
+            Btn("Hits ★", { mode = 1 }, primary = mode == 1)
+        }
+        // both stay composed while hidden, so searches, lists and typed text survive switching
+        Box(Modifier.weight(1f)) {
+            ModePane(mode == 0) { ArtistPanel(goQueue) }
+            ModePane(mode == 1) { HitsPanel(goQueue) }
+        }
+    }
+}
+
+@Composable
+private fun ModePane(visible: Boolean, content: @Composable () -> Unit) {
+    val m = if (visible) Modifier.fillMaxSize() else Modifier.layout { _, _ -> layout(0, 0) { } }
+    Box(m) { content() }
+}
+
+@Composable
+private fun ArtistPanel(goQueue: () -> Unit) {
     val prefs = Manager.prefs
     val scope = rememberCoroutineScope()
     val ready by App.ytReady.collectAsState()
@@ -161,7 +185,7 @@ fun MusicScreen(goQueue: () -> Unit) {
             CheckRow("Skip songs already downloaded / in the queue", skipExisting) { skipExisting = it }
             CheckRow("Start immediately", startNow) { startNow = it; prefs.startNow = it }
             SchedulePicker(sched)
-            Hint("Songs are saved in Download/PyDMAndroid/Music with name, artist, album and cover. For personal use only, with music you have the right to copy.")
+            Hint("Songs are saved in the Music folder set in Settings (default Download/PyDMAndroid/Music) with name, artist, album and cover. For personal use only, with music you have the right to copy.")
         } else if (current?.youtubeOnly == false || groups.isNotEmpty()) {
             Hint("Select an artist to see its songs.")
         }
